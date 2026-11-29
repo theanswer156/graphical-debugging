@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="ExpressionLoader.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -33,7 +33,7 @@ namespace GraphicalDebugging
 
         public enum Kind
         {
-            Container = 0, MultiPoint, TurnsContainer, ValuesContainer, GeometriesContainer,
+            Container = 0, NestedGeometry, MultiPoint, TurnsContainer, ValuesContainer, GeometriesContainer,
             Point, Segment, Box, NSphere, Ray, Line, Linestring, Ring, Polygon,
             MultiLinestring, MultiPolygon, MultiGeometry, Turn, OtherGeometry,
             Variant, Image, Value
@@ -64,6 +64,36 @@ namespace GraphicalDebugging
         }
 
         private static ExpressionLoader Instance { get; set; }
+
+        // Optional per-watch-row depth expression. It overrides the outermost
+        // depth container declared in the user type XML. It is set only for the
+        // duration of ExpressionLoader.Load() so nested loaders can opt in.
+        [ThreadStatic]
+        internal static string DepthOverride;
+
+        internal static ClassScopeExpression GetDepthOverrideExpression()
+        {
+            string depthName = DepthOverride;
+            return string.IsNullOrEmpty(depthName)
+                 ? null
+                 : new ClassScopeExpression(depthName);
+        }
+
+        // Loads child/leaf geometries without letting the top-level Depth
+        // override leak into them. The container loader itself applies Z.
+        internal static T WithoutDepthOverride<T>(Func<T> func)
+        {
+            string previous = DepthOverride;
+            DepthOverride = null;
+            try
+            {
+                return func();
+            }
+            finally
+            {
+                DepthOverride = previous;
+            }
+        }
 
         public static async Task InitializeAsync(GraphicalDebuggingPackage package)
         {
@@ -323,6 +353,24 @@ namespace GraphicalDebugging
         /// <param name="traits">Geometrical traits</param>
         /// <param name="result">An object that can be drawn by ExpressionDrawer</param>
         public static void Load(string name,
+                                IKindConstraint kindConstraint,
+                                out Geometry.Traits traits,
+                                out ExpressionDrawer.IDrawable result,
+                                string depthName = null)
+        {
+            string previous = DepthOverride;
+            DepthOverride = depthName;
+            try
+            {
+                LoadInternal(name, kindConstraint, out traits, out result);
+            }
+            finally
+            {
+                DepthOverride = previous;
+            }
+        }
+
+        private static void LoadInternal(string name,
                                 IKindConstraint kindConstraint,
                                 out Geometry.Traits traits,
                                 out ExpressionDrawer.IDrawable result)
@@ -856,7 +904,9 @@ namespace GraphicalDebugging
                             {
                                 double x = dimension > 0 ? values[i * dimension] : 0;
                                 double y = dimension > 1 ? values[i * dimension + 1] : 0;
-                                ExpressionDrawer.Point p = new ExpressionDrawer.Point(x, y);
+                                ExpressionDrawer.Point p = dimension > 2
+                                    ? new ExpressionDrawer.Point(x, y, values[i * dimension + 2])
+                                    : new ExpressionDrawer.Point(x, y);
                                 result.Add(p);
                             }
 

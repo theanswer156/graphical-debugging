@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="Geometry.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -75,6 +75,26 @@ namespace GraphicalDebugging
             public int Dimension
             {
                 get { return coords.Length; }
+            }
+
+            public bool HasZ
+            {
+                get { return coords != null && coords.Length >= 3; }
+            }
+
+            // Expands a 2D point to 3D if needed and sets Z.
+            public void SetZ(double z)
+            {
+                if (coords == null || coords.Length < 3)
+                {
+                    double x = coords != null && coords.Length > 0 ? coords[0] : 0.0;
+                    double y = coords != null && coords.Length > 1 ? coords[1] : 0.0;
+                    coords = new double[3] { x, y, z };
+                }
+                else
+                {
+                    coords[2] = z;
+                }
             }
 
             public bool Equals(Point other)

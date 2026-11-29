@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OrcaSlicer (libslic3r) 2D geometry types for Graphical Debugging.
+
+  Usage:
+    Tools -> Options -> Graphical Debugging -> General -> User Types -> C++
+    and select this file. Then break in OrcaSlicer and watch e.g.
+      polygon / expolygon / *layer / layer.lslices / region.slices /
+      polylines / lines / surfaces   (in Geometry Watch or Graphical Watch)
+
+  Notes:
+  * OrcaSlicer stores 2D coordinates as coord_t = int64_t in internal scaled
+    units (SCALING_FACTOR_INTERNAL = 1e-6 mm by default, i.e. 1 unit = 1 nm).
+    The "Scale" attributes below let the plugin convert them to mm while
+    loading, so the watches show mm. Nothing has to be changed in OrcaSlicer
+    and no expression has to be multiplied by hand.
+    For large printers OrcaSlicer uses SCALING_FACTOR_INTERNAL_LARGE_PRINTER
+    (1e-5), so change 1e-6 to 1e-5 in that case.
+  * Scale applies to coordinates read directly (Point, Box with Coordinates,
+    Segment, Ray, Line). Point-based geometries (Linestring, Ring, Polygon,
+    ...) inherit the scale of their Point definition.
+  * Slic3r::Point / Point3 derive from fixed-size Eigen vectors, whose
+    scalars start at offset 0, and Point adds no data members. Reading them
+    through int64_t* does not depend on Eigen internals or on function
+    inlining. Replace int64_t with __int64 if the debugger cannot resolve it.
+  * The watches are 2D: Point3 / Polyline3 / ExtrusionPath are drawn as
+    their XY projection, Z is ignored.
+  * If a type does not match, check the Type column of the watch window and
+    adjust the Type attribute (typedefs / derived classes can differ).
+-->
+<GraphicalDebugging>
+
+  <!-- class Point : public Eigen::Matrix<int64_t, 2, 1, Eigen::DontAlign> -->
+  <Point Type="Slic3r::Point" Scale="1e-6">
+    <Coordinates>
+      <X>((int64_t*)this)[0]</X>
+      <Y>((int64_t*)this)[1]</Y>
+    </Coordinates>
+  </Point>
+
+  <!-- class Point3 : public Eigen::Matrix<int64_t, 3, 1, Eigen::DontAlign>
+       (XY projection, Z is ignored) -->
+  <Point Type="Slic3r::Point3" Scale="1e-6">
+    <Coordinates>
+      <X>((int64_t*)this)[0]</X>
+      <Y>((int64_t*)this)[1]</Y>
+      <Z>((int64_t*)this)[2]</Z>
+    </Coordinates>
+  </Point>
+
+  <!-- class Line { Point a; Point b; } -->
+  <Segment Type="Slic3r::Line" Scale="1e-6">
+    <Coordinates>
+      <FirstX>((int64_t*)&amp;a)[0]</FirstX>
+      <FirstY>((int64_t*)&amp;a)[1]</FirstY>
+      <SecondX>((int64_t*)&amp;b)[0]</SecondX>
+      <SecondY>((int64_t*)&amp;b)[1]</SecondY>
+    </Coordinates>
+  </Segment>
+
+  <!-- BoundingBox : BoundingBoxBase<Point> { Point min; Point max; } -->
+  <Box Type="Slic3r::BoundingBox">
+    <Points>
+      <Min>min</Min>
+      <Max>max</Max>
+    </Points>
+  </Box>
+
+  <!-- class Polyline : public MultiPoint { Points points; } -->
+  <Linestring Type="Slic3r::Polyline">
+    <Points>
+      <Container><Name>points</Name></Container>
+    </Points>
+  </Linestring>
+
+  <!-- class Polyline3 : public MultiPoint3 { Points3 points; } -->
+  <Linestring Type="Slic3r::Polyline3">
+    <Points>
+      <Container><Name>points</Name></Container>
+    </Points>
+  </Linestring>
+
+  <!-- class Polygon : public MultiPoint { Points points; } -->
+  <Ring Type="Slic3r::Polygon">
+    <Points>
+      <Container><Name>points</Name></Container>
+    </Points>
+  </Ring>
+
+  <!-- class ExPolygon { Polygon contour; Polygons holes; } -->
+  <Polygon Type="Slic3r::ExPolygon">
+    <ExteriorRing><Name>contour</Name></ExteriorRing>
+    <InteriorRings>
+      <Container><Name>holes</Name></Container>
+    </InteriorRings>
+  </Polygon>
+
+  <!-- class Surface { ExPolygon expolygon; ... } -->
+  <Polygon Type="Slic3r::Surface">
+    <ExteriorRing><Name>expolygon.contour</Name></ExteriorRing>
+    <InteriorRings>
+      <Container><Name>expolygon.holes</Name></Container>
+    </InteriorRings>
+  </Polygon>
+
+  <!-- class SurfaceCollection { Surfaces surfaces; } -->
+  <MultiPolygon Type="Slic3r::SurfaceCollection">
+    <Polygons>
+      <Container><Name>surfaces</Name></Container>
+    </Polygons>
+  </MultiPolygon>
+
+  <!-- class Layer { ExPolygons lslices; coordf_t print_z; ... }
+       One layer is drawn at its print_z, so watching several *layer
+       variables in Geometry Watch stacks them in 3D. -->
+  <MultiPolygon Type="Slic3r::Layer">
+    <Polygons>
+      <Container><Name>lslices</Name></Container>
+    </Polygons>
+    <Z>print_z</Z>
+  </MultiPolygon>
+
+  <!-- class LayerRegion { SurfaceCollection slices; ... } -->
+  <MultiPolygon Type="Slic3r::LayerRegion">
+    <Polygons>
+      <Container><Name>slices.surfaces</Name></Container>
+    </Polygons>
+  </MultiPolygon>
+
+  <!-- class ExtrusionPath { Polyline3 polyline; ... } : XY projection of a
+       toolpath. Derived classes (ExtrusionPathSloped, ...) need their own
+       entries with the same body if they are of interest. -->
+  <Linestring Type="Slic3r::ExtrusionPath">
+    <Points>
+      <Container><Name>polyline.points</Name></Container>
+    </Points>
+  </Linestring>
+
+  <!-- class ExtrusionMultiPath { ExtrusionPaths paths; } -->
+  <MultiLinestring Type="Slic3r::ExtrusionMultiPath">
+    <Linestrings>
+      <Container><Name>paths</Name></Container>
+    </Linestrings>
+  </MultiLinestring>
+
+  <!-- class ExtrusionLoop { ExtrusionPaths paths; } -->
+  <MultiLinestring Type="Slic3r::ExtrusionLoop">
+    <Linestrings>
+      <Container><Name>paths</Name></Container>
+    </Linestrings>
+  </MultiLinestring>
+
+  <!-- NOT supported: ExtrusionEntityCollection::entities is
+       std::vector<ExtrusionEntity*>. The plugin does not follow pointers
+       stored inside containers; watch an individual entity instead.
+       Containers of values/points/geometries (Points, Lines, Polylines,
+       Polygons, ExPolygons, Surfaces, std::vector<BoundingBox>, ...) are
+       handled automatically once the element type is defined above. -->
+
+  <!-- ===== nested container example =====
+       std::vector<std::vector<Slic3r::ExPolygons>> is 3 container levels
+       (ExPolygons itself is std::vector<ExPolygon>), leaf = ExPolygon.
+       With 1D zs one value is broadcast to the whole outer group. Add a
+       second/third <Container> inside <Depths> for 2D/3D zs.
+       In Geometry Watch the optional Depth column can override zs with any
+       visible expression, e.g. Depth = zs; no wrapper struct is needed. -->
+  <NestedGeometry Type="std::vector&lt;std::vector&lt;std::vector&lt;Slic3r::ExPolygon*">
+    <Containers>
+      <Container><Name>(*this)</Name></Container>
+      <Container><Name>(*this)</Name></Container>
+      <Container><Name>(*this)</Name></Container>
+    </Containers>
+    <Depths>
+      <Container><Name>zs</Name></Container>
+      <!-- 2D zs: add <Container><Name>(*this)</Name></Container> -->
+      <!-- 3D zs: add another <Container><Name>(*this)</Name></Container> -->
+    </Depths>
+  </NestedGeometry>
+
+  <!-- ===== 2-level nested container (vector<Polygons>) =====
+       e.g. std::vector<Polygons> region_slices / overhangs where
+       Polygons = std::vector<Slic3r::Polygon>; leaf = Polygon.
+       This is 2 container levels, NOT 3 (unlike vector<vector<ExPolygons>>).
+       1D depth (std::vector<float> zs) is per outer slice; all polygons in
+       a slice share it. In Geometry Watch set Depth = zs on the valid
+       region_slices row. -->
+  <NestedGeometry Type="std::vector&lt;std::vector&lt;Slic3r::Polygon*">
+    <Containers>
+      <Container><Name>(*this)</Name></Container>
+      <Container><Name>(*this)</Name></Container>
+    </Containers>
+    <!-- Optional hardcoded depth; otherwise use the Geometry Watch Depth column:
+    <Depths>
+      <Container><Name>zs</Name></Container>
+    </Depths>
+    -->
+  </NestedGeometry>
+
+  <!-- ===== 2.5D stack example =====
+       struct MyStack {
+           std::vector<MyPolygon> polygons;
+           std::vector<double>    zs;      // display units (mm)
+       };
+       After defining MyPolygon as <Polygon>, add:
+  <MultiPolygon Type="MyStack">
+    <Polygons><Container><Name>polygons</Name></Container></Polygons>
+    <Depths><Container><Name>zs</Name></Container></Depths>
+  </MultiPolygon>
+       Missing zs[i] (or no <Depths> at all) means z = 0.
+       In the watch window: middle-drag rotates, Shift+left-drag pans,
+       mouse wheel zooms, Reset View restores the default camera. -->
+
+</GraphicalDebugging>

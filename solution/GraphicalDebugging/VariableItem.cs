@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="VariableItem.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -140,6 +140,20 @@ namespace GraphicalDebugging
 
     class GeometryItem : ColoredDrawableItem
     {
+        protected string depth;
+        public string Depth
+        {
+            get { return this.depth; }
+            set
+            {
+                if (value != this.depth)
+                {
+                    this.depth = value;
+                    NotifyPropertyChanged("Depth");
+                }
+            }
+        }
+
         public GeometryItem ShallowCopy()
         {
             return this.MemberwiseClone() as GeometryItem;

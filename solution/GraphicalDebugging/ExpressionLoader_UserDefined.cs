@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="ExpressionLoader_UserDefined.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -451,7 +451,8 @@ namespace GraphicalDebugging
                                       string name, string type,
                                       ClassScopeExpression[] pointExprs,
                                       ClassScopeExpression[] valueExprs,
-                                      Geometry.Traits traits)
+                                      Geometry.Traits traits,
+                                      double scale = 1.0)
             {
                 IsValid = false;
 
@@ -486,6 +487,7 @@ namespace GraphicalDebugging
                 }
                 
                 this.traits = traits;
+                this.scale = scale;
 
                 IsValid = allValid;
             }
@@ -525,7 +527,7 @@ namespace GraphicalDebugging
                         UserValue v = valueMembers[i].Load(mreader, debugger, name);
                         if (v == null)
                             return null;
-                        values[i] = v.Value;
+                        values[i] = v.Value * scale;
                     }
                     result.Values = values;
                 }
@@ -557,7 +559,7 @@ namespace GraphicalDebugging
                         UserValue v = valueMembers[i].LoadParsed(debugger, name);
                         if (v == null)
                             return null;
-                        values[i] = v.Value;
+                        values[i] = v.Value * scale;
                     }
                     result.Values = values;
                 }
@@ -590,7 +592,7 @@ namespace GraphicalDebugging
                         UserValue v = valueMembers[i].LoadMemory(mreader, debugger, name);
                         if (v == null)
                             return null;
-                        values[i] = v.Value;
+                        values[i] = v.Value * scale;
                     }
                     result.Values = values;
                 }
@@ -619,9 +621,28 @@ namespace GraphicalDebugging
                     if (converters[i] == null)
                         return null;
                 }
-                return length > 0
-                     ? new MemoryReader.StructConverter<double>(sizeOf, converters)
-                     : null;
+                if (length <= 0)
+                    return null;
+
+                MemoryReader.Converter<double> converter
+                    = new MemoryReader.StructConverter<double>(sizeOf, converters);
+
+                if (scale == 1.0)
+                    return converter;
+
+                // Scale the coordinates after they are extracted from memory.
+                // The XML expressions themselves stay lvalues, which is required
+                // by UserValueMember/UserPointMember when they query offsets.
+                MemoryReader.Converter<double> baseConverter = converter;
+                int valueCount = baseConverter.ValueCount();
+                double s = scale;
+                return new MemoryReader.TransformingConverter<double>(
+                    baseConverter,
+                    delegate (double[] values, int offset)
+                    {
+                        for (int i = 0; i < valueCount; ++i)
+                            values[offset + i] *= s;
+                    });
             }
 
             public bool IsValid;
@@ -629,6 +650,9 @@ namespace GraphicalDebugging
             readonly UserPointMember[] pointMembers;
             readonly UserValueMember[] valueMembers;
             readonly Geometry.Traits traits;
+            // Multiplier applied to coordinates read directly (not to point members,
+            // whose Point loaders already apply their own scale).
+            readonly double scale;
             // For memory loading:
             readonly int sizeOf;
         }
@@ -640,14 +664,18 @@ namespace GraphicalDebugging
                 public LoaderCreator(ITypeMatcher typeMatcher,
                                      ClassScopeExpression exprX,
                                      ClassScopeExpression exprY,
+                                     ClassScopeExpression exprZ,
                                      Geometry.CoordinateSystem cs,
-                                     Geometry.Unit unit)
+                                     Geometry.Unit unit,
+                                     double scale)
                 {
                     this.typeMatcher = typeMatcher;
                     this.exprX = exprX;
                     this.exprY = exprY;
+                    this.exprZ = exprZ;
                     this.cs = cs;
                     this.unit = unit;
+                    this.scale = scale;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -657,12 +685,15 @@ namespace GraphicalDebugging
                     if (!typeMatcher.MatchType(type, id))
                         return null;
 
-                    var exprs = new ClassScopeExpression[] { exprX.DeepCopy(), exprY.DeepCopy() };
+                    ClassScopeExpression[] exprs = exprZ != null
+                        ? new ClassScopeExpression[] { exprX.DeepCopy(), exprY.DeepCopy(), exprZ.DeepCopy() }
+                        : new ClassScopeExpression[] { exprX.DeepCopy(), exprY.DeepCopy() };
                     UserSimpleGeometry simpleGeometry = new UserSimpleGeometry(loaders, debugger,
                                                                 name, type,
                                                                 null,
                                                                 exprs,
-                                                                new Geometry.Traits(2, cs, unit));
+                                                                new Geometry.Traits(exprZ != null ? 3 : 2, cs, unit),
+                                                                scale);
 
                     return simpleGeometry.IsValid
                          ? new UserPoint(simpleGeometry)
@@ -672,8 +703,10 @@ namespace GraphicalDebugging
                 readonly ITypeMatcher typeMatcher;
                 readonly ClassScopeExpression exprX;
                 readonly ClassScopeExpression exprY;
+                readonly ClassScopeExpression exprZ;
                 readonly Geometry.CoordinateSystem cs;
                 readonly Geometry.Unit unit;
+                readonly double scale;
             }
 
             private UserPoint(UserSimpleGeometry simpleGeometry)
@@ -689,18 +722,22 @@ namespace GraphicalDebugging
             public override ExpressionDrawer.Point LoadPointParsed(Debugger debugger, string name, string type)
             {
                 UserSimpleGeometryMembers members = simpleGeometry.LoadParsed(debugger, name);
-                return members != null
-                     ? new ExpressionDrawer.Point(members.Values[0], members.Values[1])
-                     : null;
+                if (members == null)
+                    return null;
+                return members.Values.Length >= 3
+                     ? new ExpressionDrawer.Point(members.Values[0], members.Values[1], members.Values[2])
+                     : new ExpressionDrawer.Point(members.Values[0], members.Values[1]);
             }
 
             public override ExpressionDrawer.Point LoadPointMemory(MemoryReader mreader, Debugger debugger,
                                                                    string name, string type)
             {
                 UserSimpleGeometryMembers members = simpleGeometry.LoadMemory(mreader, debugger, name);
-                return members != null
-                     ? new ExpressionDrawer.Point(members.Values[0], members.Values[1])
-                     : null;
+                if (members == null)
+                    return null;
+                return members.Values.Length >= 3
+                     ? new ExpressionDrawer.Point(members.Values[0], members.Values[1], members.Values[2])
+                     : new ExpressionDrawer.Point(members.Values[0], members.Values[1]);
             }
 
             public override MemoryReader.Converter<double> GetMemoryConverter(MemoryReader mreader,
@@ -795,7 +832,8 @@ namespace GraphicalDebugging
                                      ClassScopeExpression exprY2, // top    height height
                                      CoordsY coordsY,
                                      Geometry.CoordinateSystem cs,
-                                     Geometry.Unit unit)
+                                     Geometry.Unit unit,
+                                     double scale)
                 {
                     this.typeMatcher = typeMatcher;
                     this.exprX1 = exprX1;
@@ -805,7 +843,7 @@ namespace GraphicalDebugging
                     this.coordsX = coordsX;
                     this.coordsY = coordsY;
                     this.traits = new Geometry.Traits(2, cs, unit);
-                    
+                    this.scale = scale;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -821,7 +859,7 @@ namespace GraphicalDebugging
                                                              exprY2.DeepCopy() };
                     UserSimpleGeometry simpleGeometry = new UserSimpleGeometry(loaders, debugger,
                                                                 name, type,
-                                                                null, exprs, traits);
+                                                                null, exprs, traits, scale);
 
                     return simpleGeometry.IsValid
                          ? new UserBoxCoords(simpleGeometry, coordsX, coordsY)
@@ -836,6 +874,7 @@ namespace GraphicalDebugging
                 readonly CoordsX coordsX;
                 readonly CoordsY coordsY;
                 readonly Geometry.Traits traits;
+                readonly double scale;
             }
 
             private UserBoxCoords(UserSimpleGeometry simpleGeometry,
@@ -923,7 +962,8 @@ namespace GraphicalDebugging
                                      ClassScopeExpression exprSecondX,
                                      ClassScopeExpression exprSecondY,
                                      Geometry.CoordinateSystem cs,
-                                     Geometry.Unit unit)
+                                     Geometry.Unit unit,
+                                     double scale)
                 {
                     this.typeMatcher = typeMatcher;
                     this.exprFirstX = exprFirstX;
@@ -931,6 +971,7 @@ namespace GraphicalDebugging
                     this.exprSecondX = exprSecondX;
                     this.exprSecondY = exprSecondY;
                     this.traits = new Geometry.Traits(2, cs, unit);
+                    this.scale = scale;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -946,7 +987,7 @@ namespace GraphicalDebugging
                                                              exprSecondY.DeepCopy() };
                     UserSimpleGeometry simpleGeometry = new UserSimpleGeometry(loaders, debugger,
                                                                 name, type,
-                                                                null, exprs, traits);
+                                                                null, exprs, traits, scale);
                     return simpleGeometry.IsValid
                          ? new UserSegmentCoords(simpleGeometry)
                          : null;
@@ -958,6 +999,7 @@ namespace GraphicalDebugging
                 readonly ClassScopeExpression exprSecondX;
                 readonly ClassScopeExpression exprSecondY;
                 readonly Geometry.Traits traits;
+                readonly double scale;
             }
 
             private UserSegmentCoords(UserSimpleGeometry simpleGeometry)
@@ -1003,7 +1045,8 @@ namespace GraphicalDebugging
                                      ClassScopeExpression exprOrigX,
                                      ClassScopeExpression exprOrigY,
                                      ClassScopeExpression exprDirX,
-                                     ClassScopeExpression exprDirY)
+                                     ClassScopeExpression exprDirY,
+                                     double scale)
                 {
                     this.typeMatcher = typeMatcher;
                     this.exprOrigX = exprOrigX;
@@ -1011,6 +1054,7 @@ namespace GraphicalDebugging
                     this.exprDirX = exprDirX;
                     this.exprDirY = exprDirY;
                     this.traits = new Geometry.Traits(2, Geometry.CoordinateSystem.Cartesian, Geometry.Unit.None);
+                    this.scale = scale;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -1026,7 +1070,7 @@ namespace GraphicalDebugging
                                                              exprDirY.DeepCopy() };
                     UserSimpleGeometry simpleGeometry = new UserSimpleGeometry(loaders, debugger,
                                                                 name, type,
-                                                                null, exprs, traits);
+                                                                null, exprs, traits, scale);
                     return simpleGeometry.IsValid
                          ? new UserRayCoords(simpleGeometry)
                          : null;
@@ -1038,6 +1082,7 @@ namespace GraphicalDebugging
                 readonly ClassScopeExpression exprDirX;
                 readonly ClassScopeExpression exprDirY;
                 readonly Geometry.Traits traits;
+                readonly double scale;
             }
 
             private UserRayCoords(UserSimpleGeometry simpleGeometry)
@@ -1083,7 +1128,8 @@ namespace GraphicalDebugging
                                      ClassScopeExpression exprFirstX,
                                      ClassScopeExpression exprFirstY,
                                      ClassScopeExpression exprSecondX,
-                                     ClassScopeExpression exprSecondY)
+                                     ClassScopeExpression exprSecondY,
+                                     double scale)
                 {
                     this.typeMatcher = typeMatcher;
                     this.exprFirstX = exprFirstX;
@@ -1091,6 +1137,7 @@ namespace GraphicalDebugging
                     this.exprSecondX = exprSecondX;
                     this.exprSecondY = exprSecondY;
                     this.traits = new Geometry.Traits(2, Geometry.CoordinateSystem.Cartesian, Geometry.Unit.None);
+                    this.scale = scale;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -1106,7 +1153,7 @@ namespace GraphicalDebugging
                                                              exprSecondY.DeepCopy() };
                     UserSimpleGeometry simpleGeometry = new UserSimpleGeometry(loaders, debugger,
                                                                 name, type,
-                                                                null, exprs, traits);
+                                                                null, exprs, traits, scale);
                     return simpleGeometry.IsValid
                          ? new UserLineCoords(simpleGeometry)
                          : null;
@@ -1118,6 +1165,7 @@ namespace GraphicalDebugging
                 readonly ClassScopeExpression exprSecondX;
                 readonly ClassScopeExpression exprSecondY;
                 readonly Geometry.Traits traits;
+                readonly double scale;
             }
 
             private UserLineCoords(UserSimpleGeometry simpleGeometry)
@@ -1325,16 +1373,22 @@ namespace GraphicalDebugging
         {
             public class LoaderCreator : ExpressionLoader.ILoaderCreator
             {
-                public delegate Loader DerivedConstructor(UserContainerLoaders<PointLoader> containerLoaders);
+                public delegate Loader DerivedConstructor(UserContainerLoaders<PointLoader> containerLoaders,
+                                                          ClassScopeExpression zExpr,
+                                                          ClassScopeExpression depthExpr);
 
                 public LoaderCreator(ExpressionLoader.Kind kind,
                                      ITypeMatcher typeMatcher,
                                      IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr,
                                      DerivedConstructor derivedConstructor)
                 {
                     this.kind = kind;
                     this.typeMatcher = typeMatcher;
                     this.containerEntry = containerEntry;
+                    this.zExpr = zExpr;
+                    this.depthExpr = depthExpr;
                     this.derivedConstructor = derivedConstructor;
                 }
 
@@ -1352,18 +1406,24 @@ namespace GraphicalDebugging
                     if (containerLoaders == null)
                         return null;
 
-                    return derivedConstructor(containerLoaders);
+                    return derivedConstructor(containerLoaders, zExpr, depthExpr);
                 }
 
                 readonly ExpressionLoader.Kind kind;
                 readonly ITypeMatcher typeMatcher;
                 readonly IUserContainerEntry containerEntry;
+                readonly ClassScopeExpression zExpr;
+                readonly ClassScopeExpression depthExpr;
                 readonly DerivedConstructor derivedConstructor;
             }
 
-            protected UserPointRange(UserContainerLoaders<PointLoader> containerLoaders)
+            protected UserPointRange(UserContainerLoaders<PointLoader> containerLoaders,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr)
             {
                 this.containerLoaders = containerLoaders;
+                this.zExpr = zExpr;
+                this.depthExpr = depthExpr;
             }
 
             public override Geometry.Traits GetTraits(MemoryReader mreader, Debugger debugger,
@@ -1406,10 +1466,45 @@ namespace GraphicalDebugging
                                         callback);
                 }
 
+                ApplyZExpressions(result, debugger, name, type);
+
                 return result;
             }
 
+            private void ApplyZExpressions(ResultType result, Debugger debugger, string name, string type)
+            {
+                Geometry.IRandomAccessRange<Geometry.Point> range
+                    = result as Geometry.IRandomAccessRange<Geometry.Point>;
+                if (range == null)
+                    return;
+
+                // Per-element depths take precedence over a constant Z.
+                ClassScopeExpression effectiveDepth = ExpressionLoader.GetDepthOverrideExpression() ?? depthExpr;
+                if (effectiveDepth != null)
+                {
+                    effectiveDepth.Reinitialize(debugger, name, type);
+                    string depthName = effectiveDepth.GetString(name);
+                    for (int i = 0; i < range.Count; ++i)
+                    {
+                        double z = 0.0;
+                        debugger.TryLoadDouble(depthName + "[" + i + "]", out z);
+                        range[i].SetZ(z);
+                    }
+                }
+                else if (zExpr != null)
+                {
+                    zExpr.Reinitialize(debugger, name, type);
+                    if (debugger.TryLoadDouble(zExpr.GetString(name), out double z))
+                    {
+                        for (int i = 0; i < range.Count; ++i)
+                            range[i].SetZ(z);
+                    }
+                }
+            }
+
             readonly UserContainerLoaders<PointLoader> containerLoaders;
+            readonly ClassScopeExpression zExpr;
+            readonly ClassScopeExpression depthExpr;
         }
 
         class UserLinestring : UserPointRange<ExpressionDrawer.Linestring>
@@ -1417,17 +1512,21 @@ namespace GraphicalDebugging
             public new class LoaderCreator : UserPointRange<ExpressionDrawer.Linestring>.LoaderCreator
             {
                 public LoaderCreator(ITypeMatcher typeMatcher,
-                                     IUserContainerEntry containerEntry)
-                    : base(ExpressionLoader.Kind.Linestring, typeMatcher, containerEntry,
-                           delegate (UserContainerLoaders<PointLoader> containerLoaders)
+                                     IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr)
+                    : base(ExpressionLoader.Kind.Linestring, typeMatcher, containerEntry, zExpr, null,
+                           delegate (UserContainerLoaders<PointLoader> containerLoaders,
+                                     ClassScopeExpression z,
+                                     ClassScopeExpression depth)
                            {
-                               return new UserLinestring(containerLoaders);
+                               return new UserLinestring(containerLoaders, z);
                            })
                 { }
             }
 
-            private UserLinestring(UserContainerLoaders<PointLoader> containerLoaders)
-                : base(containerLoaders)
+            private UserLinestring(UserContainerLoaders<PointLoader> containerLoaders,
+                                   ClassScopeExpression zExpr)
+                : base(containerLoaders, zExpr, null)
             { }
         }
 
@@ -1436,17 +1535,21 @@ namespace GraphicalDebugging
             public new class LoaderCreator : UserPointRange<ExpressionDrawer.Ring>.LoaderCreator
             {
                 public LoaderCreator(ITypeMatcher typeMatcher,
-                                     IUserContainerEntry containerEntry)
-                    : base(ExpressionLoader.Kind.Ring, typeMatcher, containerEntry,
-                           delegate (UserContainerLoaders<PointLoader> containerLoaders)
+                                     IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr)
+                    : base(ExpressionLoader.Kind.Ring, typeMatcher, containerEntry, zExpr, null,
+                           delegate (UserContainerLoaders<PointLoader> containerLoaders,
+                                     ClassScopeExpression z,
+                                     ClassScopeExpression depth)
                            {
-                               return new UserRing(containerLoaders);
+                               return new UserRing(containerLoaders, z);
                            })
                 { }
             }
 
-            private UserRing(UserContainerLoaders<PointLoader> containerLoaders)
-                : base(containerLoaders)
+            private UserRing(UserContainerLoaders<PointLoader> containerLoaders,
+                             ClassScopeExpression zExpr)
+                : base(containerLoaders, zExpr, null)
             { }
         }
 
@@ -1455,17 +1558,23 @@ namespace GraphicalDebugging
             public new class LoaderCreator : UserPointRange<ExpressionDrawer.MultiPoint>.LoaderCreator
             {
                 public LoaderCreator(ITypeMatcher typeMatcher,
-                                     IUserContainerEntry containerEntry)
-                    : base(ExpressionLoader.Kind.MultiPoint, typeMatcher, containerEntry,
-                           delegate (UserContainerLoaders<PointLoader> containerLoaders)
+                                     IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr)
+                    : base(ExpressionLoader.Kind.MultiPoint, typeMatcher, containerEntry, zExpr, depthExpr,
+                           delegate (UserContainerLoaders<PointLoader> containerLoaders,
+                                     ClassScopeExpression z,
+                                     ClassScopeExpression depth)
                            {
-                               return new UserMultiPoint(containerLoaders);
+                               return new UserMultiPoint(containerLoaders, z, depth);
                            })
                 { }
             }
 
-            private UserMultiPoint(UserContainerLoaders<PointLoader> containerLoaders)
-                : base(containerLoaders)
+            private UserMultiPoint(UserContainerLoaders<PointLoader> containerLoaders,
+                                   ClassScopeExpression zExpr,
+                                   ClassScopeExpression depthExpr)
+                : base(containerLoaders, zExpr, depthExpr)
             { }
         }
 
@@ -1474,10 +1583,14 @@ namespace GraphicalDebugging
             public class LoaderCreator : ExpressionLoader.ILoaderCreator
             {
                 public LoaderCreator(ITypeMatcher typeMatcher,
-                                     IUserContainerEntry containerEntry)
+                                     IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr)
                 {
                     this.typeMatcher = typeMatcher;
                     this.containerEntry = containerEntry;
+                    this.zExpr = zExpr;
+                    this.depthExpr = depthExpr;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -1494,16 +1607,22 @@ namespace GraphicalDebugging
                     if (containerLoaders == null)
                         return null;
 
-                    return new UserMultiLinestring(containerLoaders);
+                    return new UserMultiLinestring(containerLoaders, zExpr, depthExpr);
                 }
 
                 readonly ITypeMatcher typeMatcher;
                 readonly IUserContainerEntry containerEntry;
+                readonly ClassScopeExpression zExpr;
+                readonly ClassScopeExpression depthExpr;
             }
 
-            private UserMultiLinestring(UserContainerLoaders<RangeLoader<ExpressionDrawer.Linestring>> containerLoaders)
+            private UserMultiLinestring(UserContainerLoaders<RangeLoader<ExpressionDrawer.Linestring>> containerLoaders,
+                                        ClassScopeExpression zExpr,
+                                        ClassScopeExpression depthExpr)
             {
                 this.containerLoaders = containerLoaders;
+                this.zExpr = zExpr;
+                this.depthExpr = depthExpr;
             }
 
             public override Geometry.Traits GetTraits(MemoryReader mreader, Debugger debugger,
@@ -1518,16 +1637,48 @@ namespace GraphicalDebugging
             {
                 ExpressionDrawer.MultiLinestring mls = new ExpressionDrawer.MultiLinestring();
                 string containerName = containerLoaders.ContainerNameExpr.GetString(name);
+
+                double z = 0.0;
+                bool hasZ = false;
+                if (zExpr != null)
+                {
+                    zExpr.Reinitialize(debugger, name, type);
+                    hasZ = debugger.TryLoadDouble(zExpr.GetString(name), out z);
+                }
+
+                string depthName = null;
+                ClassScopeExpression effectiveDepth = ExpressionLoader.GetDepthOverrideExpression() ?? depthExpr;
+                if (effectiveDepth != null)
+                {
+                    effectiveDepth.Reinitialize(debugger, name, type);
+                    depthName = effectiveDepth.GetString(name);
+                }
+
+                int index = 0;
                 bool ok = containerLoaders.ContainerLoader.ForEachElement(
                     debugger, containerName,
                     delegate (string elName)
                     {
-                        ExpressionDrawer.Linestring ls = containerLoaders.ElementLoader.Load(
-                                                            mreader, debugger,
-                                                            elName, containerLoaders.ElementType,
-                                                            callback) as ExpressionDrawer.Linestring;
+                        ExpressionDrawer.Linestring ls = ExpressionLoader.WithoutDepthOverride(
+                            () => containerLoaders.ElementLoader.Load(
+                                mreader, debugger,
+                                elName, containerLoaders.ElementType,
+                                callback)) as ExpressionDrawer.Linestring;
                         if (ls == null)
                             return false;
+
+                        if (depthName != null)
+                        {
+                            double dz = 0.0;
+                            debugger.TryLoadDouble(depthName + "[" + index + "]", out dz);
+                            ExpressionDrawer.ApplyZ(ls, dz);
+                        }
+                        else if (hasZ)
+                        {
+                            ExpressionDrawer.ApplyZ(ls, z);
+                        }
+
+                        ++index;
                         mls.Add(ls);
                         //return callback();
                         return true;
@@ -1536,6 +1687,8 @@ namespace GraphicalDebugging
             }
 
             readonly UserContainerLoaders<RangeLoader<ExpressionDrawer.Linestring>> containerLoaders;
+            readonly ClassScopeExpression zExpr;
+            readonly ClassScopeExpression depthExpr;
         }
 
         class UserPolygon : PolygonLoader
@@ -1545,12 +1698,14 @@ namespace GraphicalDebugging
                 public LoaderCreator(ITypeMatcher typeMatcher,
                                      ClassScopeExpression exprOuter,
                                      IUserContainerEntry innersContEntry,
-                                     int innersOffset)
+                                     int innersOffset,
+                                     ClassScopeExpression zExpr)
                 {
                     this.typeMatcher = typeMatcher;
                     this.exprOuter = exprOuter;
                     this.innersContEntry = innersContEntry;
                     this.innersOffset = innersOffset;
+                    this.zExpr = zExpr;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -1580,26 +1735,30 @@ namespace GraphicalDebugging
                                            outerType,
                                            outerLoader,
                                            innersLoaders,
-                                           innersOffset);
+                                           innersOffset,
+                                           zExpr);
                 }
 
                 readonly ITypeMatcher typeMatcher;
                 readonly ClassScopeExpression exprOuter;
                 readonly IUserContainerEntry innersContEntry;
                 readonly int innersOffset;
+                readonly ClassScopeExpression zExpr;
             }
 
             private UserPolygon(ClassScopeExpression exprOuter,
                                 string outerType,
                                 LoaderR<ExpressionDrawer.Ring> outerLoader,
                                 UserContainerLoaders<LoaderR<ExpressionDrawer.Ring>> innersLoaders,
-                                int innersOffset)
+                                int innersOffset,
+                                ClassScopeExpression zExpr)
             {
                 this.exprOuter = exprOuter;
                 this.outerType = outerType;
                 this.outerLoader = outerLoader;
                 this.innersLoaders = innersLoaders;
                 this.innersOffset = innersOffset;
+                this.zExpr = zExpr;
             }
 
             public override Geometry.Traits GetTraits(MemoryReader mreader, Debugger debugger,
@@ -1614,18 +1773,29 @@ namespace GraphicalDebugging
             {
                 ExpressionDrawer.Polygon result = null;
 
+                double z = 0.0;
+                bool hasZ = false;
+                if (zExpr != null)
+                {
+                    zExpr.Reinitialize(debugger, name, type);
+                    hasZ = debugger.TryLoadDouble(zExpr.GetString(name), out z);
+                }
+
                 string outerName = exprOuter.GetString(name);
                 //string outerType = ExpressionParser.GetValueType(debugger, outerName);
-                ExpressionDrawer.Ring outer = outerLoader.Load(mreader, debugger, outerName, outerType,
-                                                               callback) as ExpressionDrawer.Ring;
+                ExpressionDrawer.Ring outer = ExpressionLoader.WithoutDepthOverride(
+                    () => outerLoader.Load(mreader, debugger, outerName, outerType, callback)) as ExpressionDrawer.Ring;
                 if (outer == null)
                     return null;
+
+                if (hasZ)
+                    ExpressionDrawer.ApplyZ(outer, z);
 
                 // If there is no definition of inner rings, return
                 if (innersLoaders == null)
                 {
                     result = new ExpressionDrawer.Polygon(outer, new List<Geometry.Ring>());
-                    return null;
+                    return result;
                 }
 
                 // However if inner rings are defined then load them and return
@@ -1640,19 +1810,23 @@ namespace GraphicalDebugging
                         if (i++ < innersOffset)
                             return true;
 
-                        ExpressionDrawer.Ring inner = innersLoaders.ElementLoader.Load(
-                                                         mreader, debugger,
-                                                         elName, innersLoaders.ElementType,
-                                                         callback) as ExpressionDrawer.Ring;
+                        ExpressionDrawer.Ring inner = ExpressionLoader.WithoutDepthOverride(
+                            () => innersLoaders.ElementLoader.Load(
+                                mreader, debugger,
+                                elName, innersLoaders.ElementType,
+                                callback)) as ExpressionDrawer.Ring;
                         if (inner == null)
                             return false;
+                        if (hasZ)
+                            ExpressionDrawer.ApplyZ(inner, z);
                         inners.Add(inner);
                         //return callback();
                         return true;
                     });
-                return ok
-                     ? new ExpressionDrawer.Polygon(outer, inners)
-                     : null;
+                if (!ok)
+                    return null;
+
+                return new ExpressionDrawer.Polygon(outer, inners);
             }
 
             readonly ClassScopeExpression exprOuter;
@@ -1660,6 +1834,7 @@ namespace GraphicalDebugging
             readonly LoaderR<ExpressionDrawer.Ring> outerLoader;
             readonly UserContainerLoaders<LoaderR<ExpressionDrawer.Ring>> innersLoaders;
             readonly int innersOffset;
+            readonly ClassScopeExpression zExpr;
         }
 
         class UserMultiPolygon : RangeLoader<ExpressionDrawer.MultiPolygon>
@@ -1667,10 +1842,14 @@ namespace GraphicalDebugging
             public class LoaderCreator : ExpressionLoader.ILoaderCreator
             {
                 public LoaderCreator(ITypeMatcher typeMatcher,
-                                     IUserContainerEntry containerEntry)
+                                     IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr)
                 {
                     this.typeMatcher = typeMatcher;
                     this.containerEntry = containerEntry;
+                    this.zExpr = zExpr;
+                    this.depthExpr = depthExpr;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -1687,16 +1866,22 @@ namespace GraphicalDebugging
                     if (containerLoaders == null)
                         return null;
 
-                    return new UserMultiPolygon(containerLoaders);
+                    return new UserMultiPolygon(containerLoaders, zExpr, depthExpr);
                 }
 
                 readonly ITypeMatcher typeMatcher;
                 readonly IUserContainerEntry containerEntry;
+                readonly ClassScopeExpression zExpr;
+                readonly ClassScopeExpression depthExpr;
             }
 
-            public UserMultiPolygon(UserContainerLoaders<PolygonLoader> containerLoaders)
+            public UserMultiPolygon(UserContainerLoaders<PolygonLoader> containerLoaders,
+                                    ClassScopeExpression zExpr,
+                                    ClassScopeExpression depthExpr)
             {
                 this.containerLoaders = containerLoaders;
+                this.zExpr = zExpr;
+                this.depthExpr = depthExpr;
             }
 
             public override Geometry.Traits GetTraits(MemoryReader mreader, Debugger debugger,
@@ -1711,16 +1896,48 @@ namespace GraphicalDebugging
             {
                 ExpressionDrawer.MultiPolygon mpoly = new ExpressionDrawer.MultiPolygon();
                 string containerName = containerLoaders.ContainerNameExpr.GetString(name);
+
+                double z = 0.0;
+                bool hasZ = false;
+                if (zExpr != null)
+                {
+                    zExpr.Reinitialize(debugger, name, type);
+                    hasZ = debugger.TryLoadDouble(zExpr.GetString(name), out z);
+                }
+
+                string depthName = null;
+                ClassScopeExpression effectiveDepth = ExpressionLoader.GetDepthOverrideExpression() ?? depthExpr;
+                if (effectiveDepth != null)
+                {
+                    effectiveDepth.Reinitialize(debugger, name, type);
+                    depthName = effectiveDepth.GetString(name);
+                }
+
+                int index = 0;
                 bool ok = containerLoaders.ContainerLoader.ForEachElement(
                     debugger, containerName,
                     delegate (string elName)
                     {
-                        ExpressionDrawer.Polygon poly = containerLoaders.ElementLoader.Load(
-                                                            mreader, debugger,
-                                                            elName, containerLoaders.ElementType,
-                                                            callback) as ExpressionDrawer.Polygon;
+                        ExpressionDrawer.Polygon poly = ExpressionLoader.WithoutDepthOverride(
+                            () => containerLoaders.ElementLoader.Load(
+                                mreader, debugger,
+                                elName, containerLoaders.ElementType,
+                                callback)) as ExpressionDrawer.Polygon;
                         if (poly == null)
                             return false;
+
+                        if (depthName != null)
+                        {
+                            double dz = 0.0;
+                            debugger.TryLoadDouble(depthName + "[" + index + "]", out dz);
+                            ExpressionDrawer.ApplyZ(poly, dz);
+                        }
+                        else if (hasZ)
+                        {
+                            ExpressionDrawer.ApplyZ(poly, z);
+                        }
+
+                        ++index;
                         mpoly.Add(poly);
                         //return callback();
                         return true;
@@ -1729,6 +1946,8 @@ namespace GraphicalDebugging
             }
 
             readonly UserContainerLoaders<PolygonLoader> containerLoaders;
+            readonly ClassScopeExpression zExpr;
+            readonly ClassScopeExpression depthExpr;
         }
 
         // TODO: If possible use one implementation for MultiLinestring, MultiPolygon and MultiGeometry
@@ -1737,10 +1956,14 @@ namespace GraphicalDebugging
             public class LoaderCreator : ExpressionLoader.ILoaderCreator
             {
                 public LoaderCreator(ITypeMatcher typeMatcher,
-                                     IUserContainerEntry containerEntry)
+                                     IUserContainerEntry containerEntry,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr)
                 {
                     this.typeMatcher = typeMatcher;
                     this.containerEntry = containerEntry;
+                    this.zExpr = zExpr;
+                    this.depthExpr = depthExpr;
                 }
 
                 public bool IsUserDefined() { return true; }
@@ -1756,16 +1979,22 @@ namespace GraphicalDebugging
                     if (containerLoaders == null)
                         return null;
 
-                    return new UserMultiGeometry(containerLoaders);
+                    return new UserMultiGeometry(containerLoaders, zExpr, depthExpr);
                 }
 
                 readonly ITypeMatcher typeMatcher;
                 readonly IUserContainerEntry containerEntry;
+                readonly ClassScopeExpression zExpr;
+                readonly ClassScopeExpression depthExpr;
             }
 
-            public UserMultiGeometry(UserContainerLoaders<DrawableLoader> containerLoaders)
+            public UserMultiGeometry(UserContainerLoaders<DrawableLoader> containerLoaders,
+                                     ClassScopeExpression zExpr,
+                                     ClassScopeExpression depthExpr)
             {
                 this.containerLoaders = containerLoaders;
+                this.zExpr = zExpr;
+                this.depthExpr = depthExpr;
             }
 
             public override Geometry.Traits GetTraits(MemoryReader mreader, Debugger debugger,
@@ -1780,16 +2009,48 @@ namespace GraphicalDebugging
             {
                 ExpressionDrawer.DrawablesContainer drawables = new ExpressionDrawer.DrawablesContainer();
                 string containerName = containerLoaders.ContainerNameExpr.GetString(name);
+
+                double z = 0.0;
+                bool hasZ = false;
+                if (zExpr != null)
+                {
+                    zExpr.Reinitialize(debugger, name, type);
+                    hasZ = debugger.TryLoadDouble(zExpr.GetString(name), out z);
+                }
+
+                string depthName = null;
+                ClassScopeExpression effectiveDepth = ExpressionLoader.GetDepthOverrideExpression() ?? depthExpr;
+                if (effectiveDepth != null)
+                {
+                    effectiveDepth.Reinitialize(debugger, name, type);
+                    depthName = effectiveDepth.GetString(name);
+                }
+
+                int index = 0;
                 bool ok = containerLoaders.ContainerLoader.ForEachElement(
                     debugger, containerName,
                     delegate (string elName)
                     {
-                        ExpressionDrawer.IDrawable drawable = containerLoaders.ElementLoader.Load(
-                                                                mreader, debugger,
-                                                                elName, containerLoaders.ElementType,
-                                                                callback);
+                        ExpressionDrawer.IDrawable drawable = ExpressionLoader.WithoutDepthOverride(
+                            () => containerLoaders.ElementLoader.Load(
+                                mreader, debugger,
+                                elName, containerLoaders.ElementType,
+                                callback));
                         if (drawable == null)
                             return false;
+
+                        if (depthName != null)
+                        {
+                            double dz = 0.0;
+                            debugger.TryLoadDouble(depthName + "[" + index + "]", out dz);
+                            ExpressionDrawer.ApplyZ(drawable, dz);
+                        }
+                        else if (hasZ)
+                        {
+                            ExpressionDrawer.ApplyZ(drawable, z);
+                        }
+
+                        ++index;
                         drawables.Add(drawable);
                         //return callback();
                         return true;
@@ -1798,6 +2059,8 @@ namespace GraphicalDebugging
             }
 
             readonly UserContainerLoaders<DrawableLoader> containerLoaders;
+            readonly ClassScopeExpression zExpr;
+            readonly ClassScopeExpression depthExpr;
         }
 
         private static bool ReloadUserTypes(Loaders loaders,
@@ -1855,6 +2118,11 @@ namespace GraphicalDebugging
                         if (typeMatcher == null)
                             continue;
 
+                        // Optional multiplier applied to coordinates read directly
+                        // from the debugged process (e.g. integer coordinates stored
+                        // in scaled units). 1.0 means no scaling.
+                        double scale = GetScale(elEntry);
+
                         if (elEntry.Name == "Container")
                         {
                             var elArray = Util.GetXmlElementByTagName(elEntry, "Array");
@@ -1902,8 +2170,9 @@ namespace GraphicalDebugging
 
                                     ClassScopeExpression exprX = new ClassScopeExpression(elX.InnerText);
                                     ClassScopeExpression exprY = new ClassScopeExpression(elY.InnerText);
+                                    ClassScopeExpression exprZ = GetZExpression(elCoords);
                                     loaders.Add(new UserPoint.LoaderCreator(
-                                                    typeMatcher, exprX, exprY, cs, unit));
+                                                    typeMatcher, exprX, exprY, exprZ, cs, unit, scale));
                                 }
                             }
                         }
@@ -2007,7 +2276,8 @@ namespace GraphicalDebugging
                                                     new ClassScopeExpression(exprY2),
                                                     coordsY,
                                                     cs,
-                                                    unit));
+                                                    unit,
+                                                    scale));
                                 }
                             }
                         }
@@ -2030,7 +2300,7 @@ namespace GraphicalDebugging
                                     ClassScopeExpression exprSecondY = new ClassScopeExpression(secondY.InnerText);
                                     loaders.Add(new UserSegmentCoords.LoaderCreator(typeMatcher,
                                                         exprFirstX, exprFirstY, exprSecondX, exprSecondY,
-                                                        cs, unit));
+                                                        cs, unit, scale));
                                 }
                             }
                         }
@@ -2050,7 +2320,7 @@ namespace GraphicalDebugging
                                     ClassScopeExpression exprDirX = new ClassScopeExpression(dirX.InnerText);
                                     ClassScopeExpression exprDirY = new ClassScopeExpression(dirY.InnerText);
                                     loaders.Add(new UserRayCoords.LoaderCreator(typeMatcher,
-                                                        exprOrigX, exprOrigY, exprDirX, exprDirY));
+                                                        exprOrigX, exprOrigY, exprDirX, exprDirY, scale));
                                 }
                             }
                         }
@@ -2070,7 +2340,7 @@ namespace GraphicalDebugging
                                     ClassScopeExpression exprSecondX = new ClassScopeExpression(secondX.InnerText);
                                     ClassScopeExpression exprSecondY = new ClassScopeExpression(secondY.InnerText);
                                     loaders.Add(new UserLineCoords.LoaderCreator(typeMatcher,
-                                                        exprFirstX, exprFirstY, exprSecondX, exprSecondY));
+                                                        exprFirstX, exprFirstY, exprSecondX, exprSecondY, scale));
                                 }
                             }
                         }
@@ -2078,25 +2348,31 @@ namespace GraphicalDebugging
                         {
                             IUserContainerEntry contEntry = GetContainerEntry(elEntry, "Points");
                             if (contEntry != null)
-                                loaders.Add(new UserLinestring.LoaderCreator(typeMatcher, contEntry));
+                                loaders.Add(new UserLinestring.LoaderCreator(typeMatcher, contEntry,
+                                                                             GetZExpression(elEntry)));
                         }
                         else if (elEntry.Name == "Ring")
                         {
                             IUserContainerEntry contEntry = GetContainerEntry(elEntry, "Points");
                             if (contEntry != null)
-                                loaders.Add(new UserRing.LoaderCreator(typeMatcher, contEntry));
+                                loaders.Add(new UserRing.LoaderCreator(typeMatcher, contEntry,
+                                                                       GetZExpression(elEntry)));
                         }
                         else if (elEntry.Name == "MultiPoint")
                         {
                             IUserContainerEntry contEntry = GetContainerEntry(elEntry, "Points");
                             if (contEntry != null)
-                                loaders.Add(new UserMultiPoint.LoaderCreator(typeMatcher, contEntry));
+                                loaders.Add(new UserMultiPoint.LoaderCreator(typeMatcher, contEntry,
+                                                                             GetZExpression(elEntry),
+                                                                             GetDepthExpression(elEntry)));
                         }
                         else if (elEntry.Name == "MultiLinestring")
                         {
                             IUserContainerEntry contEntry = GetContainerEntry(elEntry, "Linestrings");
                             if (contEntry != null)
-                                loaders.Add(new UserMultiLinestring.LoaderCreator(typeMatcher, contEntry));
+                                loaders.Add(new UserMultiLinestring.LoaderCreator(typeMatcher, contEntry,
+                                                                                  GetZExpression(elEntry),
+                                                                                  GetDepthExpression(elEntry)));
                         }
                         else if (elEntry.Name == "Polygon")
                         {
@@ -2113,20 +2389,41 @@ namespace GraphicalDebugging
                                 if (elInnersOffset != null)
                                     Util.TryParseInt(elInnersOffset.InnerText, out innersOffset);
 
-                                loaders.Add(new UserPolygon.LoaderCreator(typeMatcher, classExprOuter, innersContEntry, innersOffset));
+                                loaders.Add(new UserPolygon.LoaderCreator(typeMatcher, classExprOuter, innersContEntry,
+                                                                          innersOffset, GetZExpression(elEntry)));
                             }
                         }
                         else if (elEntry.Name == "MultiPolygon")
                         {
                             IUserContainerEntry contEntry = GetContainerEntry(elEntry, "Polygons");
                             if (contEntry != null)
-                                loaders.Add(new UserMultiPolygon.LoaderCreator(typeMatcher, contEntry));
+                                loaders.Add(new UserMultiPolygon.LoaderCreator(typeMatcher, contEntry,
+                                                                               GetZExpression(elEntry),
+                                                                               GetDepthExpression(elEntry)));
                         }
                         else if (elEntry.Name == "MultiGeometry")
                         {
                             IUserContainerEntry contEntry = GetContainerEntry(elEntry, "Geometries");
                             if (contEntry != null)
-                                loaders.Add(new UserMultiGeometry.LoaderCreator(typeMatcher, contEntry));
+                                loaders.Add(new UserMultiGeometry.LoaderCreator(typeMatcher, contEntry,
+                                                                                GetZExpression(elEntry),
+                                                                                GetDepthExpression(elEntry)));
+                        }
+                        else if (elEntry.Name == "NestedGeometry")
+                        {
+                            var elContainers = Util.GetXmlElementByTagName(elEntry, "Containers");
+                            var elDepths = Util.GetXmlElementByTagName(elEntry, "Depths");
+
+                            List<ClassScopeExpression> containers = ParseContainerChain(elContainers);
+                            List<ClassScopeExpression> depths = ParseContainerChain(elDepths);
+
+                            if (containers.Count >= 1 && containers.Count <= 3
+                                && depths.Count <= 3)
+                            {
+                                loaders.Add(new UserNestedGeometry.LoaderCreator(typeMatcher,
+                                                                                 containers,
+                                                                                 depths));
+                            }
                         }
                     }
                 }
@@ -2186,6 +2483,91 @@ namespace GraphicalDebugging
             return null;
         }
 
+        // Optional "Scale" attribute. The plugin applies this multiplier to
+        // coordinates read directly from the debugged process. E.g. integer
+        // coordinates stored in 1e-6 mm units become mm with Scale="1e-6".
+        // The expressions in the XML stay lvalues, so the fast memory path and
+        // the address/offset validation keep working.
+        static double GetScale(System.Xml.XmlElement el)
+        {
+            string str = el.GetAttribute("Scale");
+            if (Util.Empty(str))
+                return 1.0;
+
+            return Util.TryParseDouble(str, out double scale)
+                && scale != 0.0
+                && !double.IsNaN(scale)
+                && !double.IsInfinity(scale)
+                 ? scale
+                 : 1.0;
+        }
+
+        // Optional "Z" child, e.g. <Z>print_z</Z>. It is evaluated in the
+        // debugged process and is expressed in display units (no Scale).
+        static ClassScopeExpression GetZExpression(System.Xml.XmlElement parent)
+        {
+            var elZ = Util.GetXmlElementByTagName(parent, "Z");
+            return elZ != null && !Util.Empty(elZ.InnerText)
+                 ? new ClassScopeExpression(elZ.InnerText)
+                 : null;
+        }
+
+        // Optional parallel depth sequence:
+        //   <Depths><Container><Name>zs</Name></Container></Depths>
+        // or
+        //   <Depths><Array><Pointer>zs</Pointer><Size>n</Size></Array></Depths>
+        static ClassScopeExpression GetDepthExpression(System.Xml.XmlElement parent)
+        {
+            var elDepths = Util.GetXmlElementByTagName(parent, "Depths");
+            if (elDepths == null)
+                return null;
+
+            var elContainer = Util.GetXmlElementByTagName(elDepths, "Container");
+            if (elContainer != null)
+            {
+                var elName = Util.GetXmlElementByTagName(elContainer, "Name");
+                if (elName != null && !Util.Empty(elName.InnerText))
+                    return new ClassScopeExpression(elName.InnerText);
+            }
+
+            var elArray = Util.GetXmlElementByTagName(elDepths, "Array");
+            if (elArray != null)
+            {
+                var elPointer = Util.GetXmlElementByTagName(elArray, "Pointer");
+                if (elPointer != null && !Util.Empty(elPointer.InnerText))
+                    return new ClassScopeExpression(elPointer.InnerText);
+            }
+
+            var elDirectName = Util.GetXmlElementByTagName(elDepths, "Name");
+            if (elDirectName != null && !Util.Empty(elDirectName.InnerText))
+                return new ClassScopeExpression(elDirectName.InnerText);
+
+            return null;
+        }
+
+        // Reads a chain of <Container><Name>...</Name></Container> entries.
+        // Used by <NestedGeometry> for both the container chain and the depth
+        // chain. Each entry is relative to the previous level.
+        static List<ClassScopeExpression> ParseContainerChain(System.Xml.XmlElement parent)
+        {
+            List<ClassScopeExpression> result = new List<ClassScopeExpression>();
+            if (parent == null)
+                return result;
+
+            foreach (System.Xml.XmlNode node in parent.ChildNodes)
+            {
+                System.Xml.XmlElement el = node as System.Xml.XmlElement;
+                if (el == null || el.Name != "Container")
+                    continue;
+
+                var elName = Util.GetXmlElementByTagName(el, "Name");
+                if (elName != null && !Util.Empty(elName.InnerText))
+                    result.Add(new ClassScopeExpression(elName.InnerText));
+            }
+
+            return result;
+        }
+
         static void GetCSAndUnit(System.Xml.XmlElement el,
                                  out Geometry.CoordinateSystem cs,
                                  out Geometry.Unit unit)
@@ -2233,9 +2615,14 @@ namespace GraphicalDebugging
             if (options == null)
                 return;
 
+            // Empty path means: use the user types XML bundled into the VSIX.
+            string userTypesPathCpp = options.UserTypesPathCpp;
+            if (Util.Empty(userTypesPathCpp))
+                userTypesPathCpp = Util.GetBundledFilePath("orcaslicer.xml");
+
             if (ReloadUserTypes(Instance.loadersCpp,
                                 Instance.loadersCacheCpp,
-                                options.UserTypesPathCpp,
+                                userTypesPathCpp,
                                 options.isUserTypesPathCppChanged,
                                 options.userTypesCppWriteTime,
                                 out DateTime wtCpp))

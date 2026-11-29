@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="GeometryWatchControl.xaml.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -33,6 +33,12 @@ namespace GraphicalDebugging
         readonly ZoomBox m_zoomBox = new ZoomBox();
         Geometry.Box m_currentBox = null;
         LocalCS m_currentLocalCS = null;
+
+        // 2.5D camera shared by all rows of this watch.
+        readonly Projection3D m_projection = new Projection3D();
+        bool m_rotating = false;
+        bool m_panning = false;
+        System.Windows.Point m_lastMousePoint;
 
         ObservableCollection<GeometryItem> Geometries { get; set; }
 
@@ -184,6 +190,7 @@ namespace GraphicalDebugging
         private ExpressionDrawer.Settings GetOptions()
         {
             ExpressionDrawer.Settings settings = new ExpressionDrawer.Settings();
+            settings.Projection = m_projection;
             GeometryWatchOptionPage optionPage = Util.GetDialogPage<GeometryWatchOptionPage>();
             if (optionPage != null)
             {
@@ -305,7 +312,8 @@ namespace GraphicalDebugging
                                         ExpressionLoader.Load(names[i],
                                                               ExpressionLoader.OnlyGeometriesOrGeometryContainer,
                                                               out Geometry.Traits t,
-                                                              out ExpressionDrawer.IDrawable d);
+                                                              out ExpressionDrawer.IDrawable d,
+                                                              Geometries[i].Depth);
                                         if (t == null) // Traits has to be defined for Geometry
                                             d = null;
                                         Geometries[i].Drawable = d;
@@ -355,13 +363,32 @@ namespace GraphicalDebugging
         {
             // Trust the user, always update
             m_zoomBox.Reset();
+            m_projection.Reset();
             UpdateItems(false);
         }
 
         private void imageGrid_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
-            if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Middle)
             {
+                m_rotating = true;
+                m_lastMousePoint = e.GetPosition(image);
+                imageGrid.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Left)
+            {
+                if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0)
+                {
+                    m_panning = true;
+                    m_lastMousePoint = e.GetPosition(image);
+                    imageGrid.CaptureMouse();
+                    e.Handled = true;
+                    return;
+                }
+
                 m_mouseDown = true;
                 System.Windows.Point point = e.GetPosition(image);
                 m_pointDown[0] = point.X;
@@ -372,6 +399,28 @@ namespace GraphicalDebugging
 
         private void imageGrid_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
         {
+            if (m_rotating || m_panning)
+            {
+                System.Windows.Point p = e.GetPosition(image);
+                double dx = p.X - m_lastMousePoint.X;
+                double dy = p.Y - m_lastMousePoint.Y;
+                m_lastMousePoint = p;
+
+                if (m_rotating)
+                {
+                    m_projection.Rotate(dx * 0.01, dy * 0.01);
+                    m_zoomBox.Reset();
+                }
+                else
+                {
+                    m_projection.PanX += (float)dx;
+                    m_projection.PanY += (float)dy;
+                }
+
+                UpdateItems(false);
+                return;
+            }
+
             System.Windows.Point point = e.GetPosition(imageGrid);
 
             m_mouseVLine.X1 = point.X;
@@ -472,6 +521,14 @@ namespace GraphicalDebugging
 
         private void imageGrid_MouseUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
+            if (m_rotating || m_panning)
+            {
+                m_rotating = false;
+                m_panning = false;
+                imageGrid.ReleaseMouseCapture();
+                return;
+            }
+
             if (m_mouseDown)
             {
                 imageGrid.ReleaseMouseCapture();

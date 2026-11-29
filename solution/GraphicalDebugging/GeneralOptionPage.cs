@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="GraphicalWatchPackage.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -31,7 +31,7 @@ namespace GraphicalDebugging
 
         [Category("User Types")]
         [DisplayName("C++")]
-        [Description("Path to XML file defining C++ user types.")]
+        [Description("Path to XML file defining C++ user types. Leave empty to use the bundled orcaslicer.xml.")]
         public string UserTypesPathCpp
         {
             get { return userTypesPathCpp; }

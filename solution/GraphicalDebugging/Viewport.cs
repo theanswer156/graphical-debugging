@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="Viewport.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -1070,6 +1070,86 @@ namespace GraphicalDebugging
         }
     }
 
+    // Orthographic 2.5D projection used by the watches when the debugged data
+    // has a Z coordinate. The projected 2D coordinates are then mapped to the
+    // screen by LocalCS.
+    class Projection3D
+    {
+        public Projection3D()
+        {
+            Reset();
+        }
+
+        public void Reset()
+        {
+            Yaw = -35.0 * Math.PI / 180.0;
+            Pitch = 25.0 * Math.PI / 180.0;
+            PanX = 0;
+            PanY = 0;
+        }
+
+        public void Rotate(double dYaw, double dPitch)
+        {
+            const double maxPitch = 89.0 * Math.PI / 180.0;
+            double newPitch = Pitch + dPitch;
+            if (newPitch > maxPitch)
+                newPitch = maxPitch;
+            if (newPitch < -maxPitch)
+                newPitch = -maxPitch;
+
+            Yaw += dYaw;
+            Pitch = newPitch;
+        }
+
+        public double Yaw
+        {
+            get { return yaw; }
+            set { yaw = value; Update(); }
+        }
+
+        public double Pitch
+        {
+            get { return pitch; }
+            set { pitch = value; Update(); }
+        }
+
+        public float PanX;
+        public float PanY;
+
+        // Set for the duration of a draw call. LocalCS uses it in Convert().
+        public static Projection3D Current = null;
+
+        public void Project(double x, double y, double z, out double px, out double py)
+        {
+            double x1 = x * cosYaw - y * sinYaw;
+            double y1 = x * sinYaw + y * cosYaw;
+            px = x1;
+            py = y1 * cosPitch + z * sinPitch;
+        }
+
+        // Smaller values are farther away from the viewer (drawn first).
+        public double Depth(double x, double y, double z)
+        {
+            double y1 = x * sinYaw + y * cosYaw;
+            return -y1 * sinPitch + z * cosPitch;
+        }
+
+        private void Update()
+        {
+            cosYaw = Math.Cos(yaw);
+            sinYaw = Math.Sin(yaw);
+            cosPitch = Math.Cos(pitch);
+            sinPitch = Math.Sin(pitch);
+        }
+
+        private double yaw;
+        private double pitch;
+        private double cosYaw = 1.0;
+        private double sinYaw = 0.0;
+        private double cosPitch = 1.0;
+        private double sinPitch = 0.0;
+    }
+
     class LocalCS
     {
         private static float viewScale = 0.9f;
@@ -1146,22 +1226,30 @@ namespace GraphicalDebugging
 
         public float ConvertX(double src)
         {
-            return dst_x0 + (float)((src - src_x0) * scale_x);
+            float x = dst_x0 + (float)((src - src_x0) * scale_x);
+            Projection3D proj = Projection3D.Current;
+            return proj != null ? x + proj.PanX : x;
         }
 
         public float ConvertY(double src)
         {
-            return dst_y0 - (float)((src - src_y0) * scale_y);
+            float y = dst_y0 - (float)((src - src_y0) * scale_y);
+            Projection3D proj = Projection3D.Current;
+            return proj != null ? y + proj.PanY : y;
         }
 
         public double InverseConvertX(double dst)
         {
-            return src_x0 + (dst - dst_x0) / scale_x;
+            Projection3D proj = Projection3D.Current;
+            double x = dst - (proj != null ? proj.PanX : 0.0);
+            return src_x0 + (x - dst_x0) / scale_x;
         }
 
         public double InverseConvertY(double dst)
         {
-            return src_y0 - (dst - dst_y0) / scale_y;
+            Projection3D proj = Projection3D.Current;
+            double y = dst - (proj != null ? proj.PanY : 0.0);
+            return src_y0 - (y - dst_y0) / scale_y;
         }
 
         public float ConvertDimensionX(double src)
@@ -1186,7 +1274,15 @@ namespace GraphicalDebugging
 
         public PointF Convert(Geometry.Point p)
         {
-            return new PointF(ConvertX(p[0]), ConvertY(p[1]));
+            double x = p[0];
+            double y = p[1];
+            Projection3D proj = Projection3D.Current;
+            if (proj != null)
+            {
+                double z = p.Dimension >= 3 ? p[2] : 0.0;
+                proj.Project(x, y, z, out x, out y);
+            }
+            return new PointF(ConvertX(x), ConvertY(y));
         }
 
         public PointF[] Convert(Geometry.IRandomAccessRange<Geometry.Point> points)

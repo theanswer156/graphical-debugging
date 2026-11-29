@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -18,9 +18,9 @@ namespace GraphicalDebugging
 
             toolTip.SetToolTip(checkBoxMemoryAccess, "Enable/disable loading data directly from memory of debugged process.");
 
-            toolTip.SetToolTip(labelCpp, "Path to XML file defining C++ user types.");
-            toolTip.SetToolTip(textBoxCpp, "Path to XML file defining C++ user types.");
-            toolTip.SetToolTip(buttonCpp, "Path to XML file defining C++ user types.");
+            toolTip.SetToolTip(labelCpp, "Path to XML file defining C++ user types. Leave empty to use the bundled orcaslicer.xml.");
+            toolTip.SetToolTip(textBoxCpp, "Path to XML file defining C++ user types. Leave empty to use the bundled orcaslicer.xml.");
+            toolTip.SetToolTip(buttonCpp, "Path to XML file defining C++ user types. Leave empty to use the bundled orcaslicer.xml.");
 
             toolTip.SetToolTip(labelCS, "Path to XML file defining C# user types.");
             toolTip.SetToolTip(textBoxCS, "Path to XML file defining C# user types.");

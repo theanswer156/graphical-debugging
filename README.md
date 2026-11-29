@@ -192,12 +192,75 @@ They can be defined in XML file similar to *.natvis file. Path to this file can 
 </GraphicalDebugging>
 ```
 
+`Point`, `Box` defined with `Coordinates`/`CoordinatesDimensions`, `Segment`, `Ray` and `Line` accept an optional `Scale` attribute, e.g. `Scale="1e-6"`. The extension multiplies the coordinates it reads by this factor, which is useful for integer coordinates stored in scaled units (e.g. 1 nm), so no data has to be converted in the debugged program and the XML expressions do not have to contain arithmetic. Geometries made of points inherit the `Scale` of their `Point` definition.
+
 Current limitations:
 
   * only one entry per type
   * in C# elements stored in containers has to be ValueTypes, Points and Boxes has to be structs
 
 See more [examples at GitHub](https://github.com/awulkiew/graphical-debugging/tree/master/examples).
+
+#### 3D (2.5D) visualization
+
+User-defined geometries can carry Z coordinates. When any loaded point has a Z coordinate, Geometry Watch and Graphical Watch switch to an orthographic 2.5D projection and fit the whole scene, including the Z extent.
+
+- `<Z>` inside `<Point><Coordinates>`: true 3D point coordinate. It is a point coordinate, so `Scale` applies to it.
+- `<Z>` child of `Point`/`Linestring`/`Ring`/`Polygon`/`Multi...`: constant Z for that geometry, in display units (not scaled by `Scale`).
+- `<Depths>` on `MultiPoint`/`MultiLinestring`/`MultiPolygon`/`MultiGeometry`:
+  `<Depths><Container><Name>zs</Name></Container></Depths>` reads `zs[i]` for element i. Missing entries, or no `<Depths>`, mean Z = 0.
+
+`<Z>` and `zs` values are in display units; `Scale` is **not** applied to them. For OrcaSlicer this means `<Z>print_z</Z>` works directly (`print_z` is already in mm), while the Z of `Slic3r::Point3` is an `int64` coordinate and is scaled by `Scale` together with X/Y.
+
+In the watch window: middle mouse drag rotates, Shift+left drag pans, mouse wheel zooms, and **Reset View** restores the default camera. Data without Z is rendered exactly as before.
+
+#### Nested containers (up to 3 levels)
+
+`<NestedGeometry>` visualizes a container nested up to three levels. It traverses the container chain and loads the leaf geometry (`Point`, `Linestring`, `Ring`, `Polygon`, `ExPolygon`, ...).
+
+`<Containers>` lists the containers from the watched variable inward. Each entry is an expression relative to the previous element:
+
+```xml
+<NestedGeometry Type="std::vector&lt;std::vector&lt;MyPolygon&gt; &gt;">
+  <Containers>
+    <Container><Name>(*this)</Name></Container>
+    <Container><Name>(*this)</Name></Container>
+  </Containers>
+  <Depths>
+    <Container><Name>zs</Name></Container>
+  </Depths>
+</NestedGeometry>
+```
+
+`<Depths>` lists zero to three depth containers in the same outer-to-inner order. Depth level `i` matches container level `i`:
+
+- if the depth chain is shorter than the container chain, the last available depth value is applied to all deeper elements (broadcast);
+- a missing depth entry means Z = 0;
+- a depth chain longer than the container chain cannot be indexed and means Z = 0;
+- depth values are in display units and are not scaled by `Scale`.
+
+For `std::vector<std::vector<ExPolygons>>` (three container levels, leaf `ExPolygon`) use three `<Container>` entries in `<Containers>`, and one/two/three entries in `<Depths>` for 1D/2D/3D `zs` respectively. In the 1D case one value is applied to the whole outer group; in the 2D case to a middle `ExPolygons` group; in the 3D case to one `ExPolygon`.
+
+`Type` supports the `*` wildcard, which is useful for absorbing allocator template arguments, e.g. `Type="std::vector&lt;std::vector&lt;MyPolygon*"`. Check the **Type** column of the watch window if a type does not match.
+
+#### Geometry Watch Depth column
+
+Geometry Watch has an optional **Depth** column next to **Name**. It is a debugger expression evaluated in the current stack frame, so the geometry and the depth data do not have to be members of the same object:
+
+```text
+Name:  groups
+Depth: zs
+```
+
+- If **Depth** is non-empty, it overrides the **outermost** depth container declared by the user type XML (`<Depths>` or the first level of `<NestedGeometry><Depths>`).
+- Deeper depth levels still come from the XML chain. For a 2D/3D depth array the XML must contain two/three `<Container>` entries; the Depth column replaces the first one.
+- If the XML has no `<Depths>` at all, a non-empty Depth column is treated as one depth level.
+- If **Depth** is empty, the type's own `<Z>` / `<Depths>` is used (for example `Slic3r::Layer` already has `<Z>print_z</Z>`).
+- If there is no depth data at all, Z stays as defined by the geometry (usually 0).
+- The Depth column applies to user-defined container loaders (`NestedGeometry`, `MultiPoint`, `MultiLinestring`, `MultiPolygon`, `MultiGeometry`). A single `Point`/`Polygon`/`Linestring` should use `<Z>` in XML instead.
+- Depth values are in display units and are not scaled by `Scale`.
+
+This makes it possible to pair e.g. `std::vector<std::vector<ExPolygons>>` with a separate `std::vector<float>` depth variable without adding a wrapper struct.
 
 #### Direct memory access
 

@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="GraphicalWatchControl.xaml.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -18,6 +18,9 @@ namespace GraphicalDebugging
     public partial class GraphicalWatchControl : UserControl
     {
         private bool m_isDataGridEdited;
+
+        // 2.5D camera shared by all rows of this watch.
+        readonly Projection3D m_projection = new Projection3D();
 
         ObservableCollection<GraphicalItem> Variables { get; set; }
 
@@ -119,7 +122,8 @@ namespace GraphicalDebugging
                 imageWidth = 100,
                 imageHeight = 100,
                 displayMultiPointsAsPlots = false,
-                image_maintainAspectRatio = false
+                image_maintainAspectRatio = false,
+                Projection = m_projection
             };
             GraphicalWatchOptionPage optionPage = Util.GetDialogPage<GraphicalWatchOptionPage>();
             if (optionPage != null)

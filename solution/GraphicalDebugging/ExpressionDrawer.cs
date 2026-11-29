@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="ExpressionDrawer.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -51,6 +51,8 @@ namespace GraphicalDebugging
             }
 
             public Color color = Color.Empty;
+            // 2.5D projection used when the loaded geometry has a Z coordinate.
+            public Projection3D Projection = null;
             // GraphicalWatch and GeometryWatch
             public bool showDir = true;
             public bool showLabels = true;
@@ -129,6 +131,322 @@ namespace GraphicalDebugging
             Geometry.Box Aabb(Geometry.Traits traits, bool calculateEnvelope);
 
             bool DrawAxes();
+        }
+
+        // -------------------------------------------------
+        // 2.5D helpers
+        // -------------------------------------------------
+
+        private static void MeasurePoint(Geometry.Point p, Projection3D projection,
+                                         ref bool anyZ,
+                                         ref double minX, ref double minY,
+                                         ref double maxX, ref double maxY)
+        {
+            if (p == null)
+                return;
+
+            double z = p.Dimension >= 3 ? p[2] : 0.0;
+            if (p.Dimension >= 3)
+                anyZ = true;
+
+            double x, y;
+            projection.Project(p[0], p[1], z, out x, out y);
+
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+        }
+
+        // Measures the projected bounds of a drawable and detects whether any of
+        // its points has a Z coordinate.
+        private static void Measure3D(IDrawable drawable, Projection3D projection,
+                                      ref bool anyZ,
+                                      ref double minX, ref double minY,
+                                      ref double maxX, ref double maxY)
+        {
+            if (drawable == null || projection == null)
+                return;
+
+            Geometry.Point p = drawable as Geometry.Point;
+            if (p != null)
+            {
+                MeasurePoint(p, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.IRandomAccessRange<Geometry.Point> range = drawable as Geometry.IRandomAccessRange<Geometry.Point>;
+            if (range != null)
+            {
+                for (int i = 0; i < range.Count; ++i)
+                    MeasurePoint(range[i], projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.Polygon polygon = drawable as Geometry.Polygon;
+            if (polygon != null)
+            {
+                MeasurePolygon(polygon, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            DrawablesContainer container = drawable as DrawablesContainer;
+            if (container != null)
+            {
+                for (int i = 0; i < container.Count; ++i)
+                    Measure3D(container[i], projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.MultiLinestring multiLinestring = drawable as Geometry.MultiLinestring;
+            if (multiLinestring != null)
+            {
+                for (int i = 0; i < multiLinestring.Count; ++i)
+                    MeasureRange(multiLinestring[i], projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.MultiPolygon multiPolygon = drawable as Geometry.MultiPolygon;
+            if (multiPolygon != null)
+            {
+                for (int i = 0; i < multiPolygon.Count; ++i)
+                    MeasurePolygon(multiPolygon[i], projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.Box box = drawable as Geometry.Box;
+            if (box != null)
+            {
+                MeasurePoint(box.Min, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                MeasurePoint(box.Max, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.Segment segment = drawable as Geometry.Segment;
+            if (segment != null)
+            {
+                MeasurePoint(segment.First, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                MeasurePoint(segment.Second, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            Geometry.NSphere nsphere = drawable as Geometry.NSphere;
+            if (nsphere != null)
+            {
+                MeasurePoint(nsphere.Center, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+                return;
+            }
+
+            PointsContainer pointsContainer = drawable as PointsContainer;
+            if (pointsContainer != null)
+                MeasureRange(pointsContainer.MultiPoint, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+        }
+
+        private static void MeasureRange(Geometry.IRandomAccessRange<Geometry.Point> range,
+                                         Projection3D projection,
+                                         ref bool anyZ,
+                                         ref double minX, ref double minY,
+                                         ref double maxX, ref double maxY)
+        {
+            if (range == null)
+                return;
+
+            for (int i = 0; i < range.Count; ++i)
+                MeasurePoint(range[i], projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+        }
+
+        private static void MeasurePolygon(Geometry.Polygon polygon,
+                                           Projection3D projection,
+                                           ref bool anyZ,
+                                           ref double minX, ref double minY,
+                                           ref double maxX, ref double maxY)
+        {
+            if (polygon == null)
+                return;
+
+            MeasureRange(polygon.Outer, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+            foreach (Geometry.Ring inner in polygon.Inners)
+                MeasureRange(inner, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+        }
+
+        // Applies a Z coordinate to every point of a loaded geometry. Used for
+        // per-geometry <Z> and per-element <Depths>.
+        public static void ApplyZ(IDrawable drawable, double z)
+        {
+            if (drawable == null)
+                return;
+
+            Geometry.Point p = drawable as Geometry.Point;
+            if (p != null)
+            {
+                p.SetZ(z);
+                return;
+            }
+
+            Geometry.IRandomAccessRange<Geometry.Point> range = drawable as Geometry.IRandomAccessRange<Geometry.Point>;
+            if (range != null)
+            {
+                for (int i = 0; i < range.Count; ++i)
+                    range[i].SetZ(z);
+                return;
+            }
+
+            Geometry.Polygon polygon = drawable as Geometry.Polygon;
+            if (polygon != null)
+            {
+                ApplyZPolygon(polygon, z);
+                return;
+            }
+
+            DrawablesContainer container = drawable as DrawablesContainer;
+            if (container != null)
+            {
+                for (int i = 0; i < container.Count; ++i)
+                    ApplyZ(container[i], z);
+                return;
+            }
+
+            Geometry.MultiLinestring multiLinestring = drawable as Geometry.MultiLinestring;
+            if (multiLinestring != null)
+            {
+                for (int i = 0; i < multiLinestring.Count; ++i)
+                    ApplyZRange(multiLinestring[i], z);
+                return;
+            }
+
+            Geometry.MultiPolygon multiPolygon = drawable as Geometry.MultiPolygon;
+            if (multiPolygon != null)
+            {
+                for (int i = 0; i < multiPolygon.Count; ++i)
+                    ApplyZPolygon(multiPolygon[i], z);
+                return;
+            }
+
+            Geometry.Box box = drawable as Geometry.Box;
+            if (box != null)
+            {
+                box.Min.SetZ(z);
+                box.Max.SetZ(z);
+                return;
+            }
+
+            Geometry.Segment segment = drawable as Geometry.Segment;
+            if (segment != null)
+            {
+                segment.First.SetZ(z);
+                segment.Second.SetZ(z);
+                return;
+            }
+
+            Geometry.NSphere nsphere = drawable as Geometry.NSphere;
+            if (nsphere != null)
+            {
+                nsphere.Center.SetZ(z);
+                return;
+            }
+
+            PointsContainer pointsContainer = drawable as PointsContainer;
+            if (pointsContainer != null)
+                ApplyZRange(pointsContainer.MultiPoint, z);
+        }
+
+        private static void ApplyZRange(Geometry.IRandomAccessRange<Geometry.Point> range, double z)
+        {
+            if (range == null)
+                return;
+
+            for (int i = 0; i < range.Count; ++i)
+                range[i].SetZ(z);
+        }
+
+        private static void ApplyZPolygon(Geometry.Polygon polygon, double z)
+        {
+            if (polygon == null)
+                return;
+
+            ApplyZRange(polygon.Outer, z);
+            foreach (Geometry.Ring inner in polygon.Inners)
+                ApplyZRange(inner, z);
+        }
+
+        private static double DepthPoint(Geometry.Point p, Projection3D projection)
+        {
+            return projection.Depth(p[0], p[1], p.Dimension >= 3 ? p[2] : 0.0);
+        }
+
+        private static double DepthRange(Geometry.IRandomAccessRange<Geometry.Point> range, Projection3D projection)
+        {
+            return range != null && range.Count > 0 ? DepthPoint(range[0], projection) : 0.0;
+        }
+
+        private static double DepthPolygon(Geometry.Polygon polygon, Projection3D projection)
+        {
+            return polygon != null && polygon.Outer.Count > 0 ? DepthPoint(polygon.Outer[0], projection) : 0.0;
+        }
+
+        // Approximate depth of a drawable, based on its first point. Good enough
+        // for layers of planar geometry and cheap enough for large containers.
+        private static double Depth(IDrawable drawable)
+        {
+            Projection3D projection = Projection3D.Current;
+            if (drawable == null || projection == null)
+                return 0.0;
+
+            Geometry.Point p = drawable as Geometry.Point;
+            if (p != null)
+                return DepthPoint(p, projection);
+
+            Geometry.IRandomAccessRange<Geometry.Point> range = drawable as Geometry.IRandomAccessRange<Geometry.Point>;
+            if (range != null)
+                return range.Count > 0 ? DepthPoint(range[0], projection) : 0.0;
+
+            Geometry.Polygon polygon = drawable as Geometry.Polygon;
+            if (polygon != null)
+                return polygon.Outer.Count > 0 ? DepthPoint(polygon.Outer[0], projection) : 0.0;
+
+            DrawablesContainer container = drawable as DrawablesContainer;
+            if (container != null)
+                return container.Count > 0 ? Depth(container[0]) : 0.0;
+
+            Geometry.MultiLinestring multiLinestring = drawable as Geometry.MultiLinestring;
+            if (multiLinestring != null)
+                return multiLinestring.Count > 0 ? DepthRange(multiLinestring[0], projection) : 0.0;
+
+            Geometry.MultiPolygon multiPolygon = drawable as Geometry.MultiPolygon;
+            if (multiPolygon != null)
+                return multiPolygon.Count > 0 ? DepthPolygon(multiPolygon[0], projection) : 0.0;
+
+            Geometry.Box box = drawable as Geometry.Box;
+            if (box != null)
+                return DepthPoint(box.Min, projection);
+
+            Geometry.Segment segment = drawable as Geometry.Segment;
+            if (segment != null)
+                return DepthPoint(segment.First, projection);
+
+            Geometry.NSphere nsphere = drawable as Geometry.NSphere;
+            if (nsphere != null)
+                return DepthPoint(nsphere.Center, projection);
+
+            PointsContainer pointsContainer = drawable as PointsContainer;
+            if (pointsContainer != null)
+                return DepthRange(pointsContainer.MultiPoint, projection);
+
+            return 0.0;
+        }
+
+        private static void SortByDepth(IDrawable[] drawables, int[] order, int count)
+        {
+            for (int i = 0; i < count; ++i)
+                order[i] = i;
+
+            if (Projection3D.Current == null)
+                return;
+
+            Array.Sort(order, delegate (int a, int b)
+            {
+                return Depth(drawables[a]).CompareTo(Depth(drawables[b]));
+            });
         }
 
         private static void DrawPoint(Geometry.Point point, Geometry.Box box, Graphics graphics, Settings settings, Geometry.Traits traits)
@@ -658,9 +976,27 @@ namespace GraphicalDebugging
         {
             public void Draw(Geometry.Box box, Graphics graphics, Settings settings, Geometry.Traits traits)
             {
-                for (int i = 0; i < this.Count; ++i)
+                Projection3D projection = Projection3D.Current;
+                if (projection == null)
                 {
-                    DrawLinestring(this[i], box, graphics, settings, traits);
+                    for (int i = 0; i < this.Count; ++i)
+                    {
+                        DrawLinestring(this[i], box, graphics, settings, traits);
+                    }
+                    return;
+                }
+
+                int[] order = new int[this.Count];
+                for (int i = 0; i < order.Length; ++i)
+                    order[i] = i;
+                Array.Sort(order, delegate (int a, int b)
+                {
+                    return DepthRange(this[a], projection).CompareTo(DepthRange(this[b], projection));
+                });
+
+                for (int oi = 0; oi < order.Length; ++oi)
+                {
+                    DrawLinestring(this[order[oi]], box, graphics, settings, traits);
                 }
             }
 
@@ -702,9 +1038,27 @@ namespace GraphicalDebugging
         {
             public void Draw(Geometry.Box box, Graphics graphics, Settings settings, Geometry.Traits traits)
             {
-                for (int i = 0; i < this.Count; ++i)
+                Projection3D projection = Projection3D.Current;
+                if (projection == null)
                 {
-                    DrawPolygon(this[i], box, graphics, settings, traits);
+                    for (int i = 0; i < this.Count; ++i)
+                    {
+                        DrawPolygon(this[i], box, graphics, settings, traits);
+                    }
+                    return;
+                }
+
+                int[] order = new int[this.Count];
+                for (int i = 0; i < order.Length; ++i)
+                    order[i] = i;
+                Array.Sort(order, delegate (int a, int b)
+                {
+                    return DepthPolygon(this[a], projection).CompareTo(DepthPolygon(this[b], projection));
+                });
+
+                for (int oi = 0; oi < order.Length; ++oi)
+                {
+                    DrawPolygon(this[order[oi]], box, graphics, settings, traits);
                 }
             }
 
@@ -746,6 +1100,20 @@ namespace GraphicalDebugging
         {
             public void Draw(Geometry.Box box, Graphics graphics, Settings settings, Geometry.Traits traits)
             {
+                if (Projection3D.Current != null)
+                {
+                    int[] order = new int[this.Count];
+                    for (int i = 0; i < order.Length; ++i)
+                        order[i] = i;
+                    Array.Sort(order, delegate (int a, int b)
+                    {
+                        return Depth(this[a]).CompareTo(Depth(this[b]));
+                    });
+                    for (int oi = 0; oi < order.Length; ++oi)
+                        this[order[oi]].Draw(box, graphics, settings, traits);
+                    return;
+                }
+
                 for (int i = 0; i < this.Count; ++i)
                 {
                     this[i].Draw(box, graphics, settings, traits);
@@ -756,6 +1124,24 @@ namespace GraphicalDebugging
             //       Incorporate this into the IDrawable interface?
             public void Draw(Geometry.Box box, Graphics graphics, Settings settings, Geometry.Traits traits, Colors colors)
             {
+                if (Projection3D.Current != null)
+                {
+                    int[] order = new int[this.Count];
+                    for (int i = 0; i < order.Length; ++i)
+                        order[i] = i;
+                    Array.Sort(order, delegate (int a, int b)
+                    {
+                        return Depth(this[a]).CompareTo(Depth(this[b]));
+                    });
+                    for (int oi = 0; oi < order.Length; ++oi)
+                    {
+                        IDrawable drawable = this[order[oi]];
+                        settings.color = DefaultColor(drawable, colors);
+                        drawable.Draw(box, graphics, settings, traits);
+                    }
+                    return;
+                }
+
                 for (int i = 0; i < this.Count; ++i)
                 {
                     IDrawable drawable = this[i];
@@ -991,9 +1377,8 @@ namespace GraphicalDebugging
                 Drawer drawer = new Drawer(graphics, settings.color);
                 for (int i = 0; i < points.Count; ++i)
                 {
-                    float x = cs.ConvertX(points[i][0]);
-                    float y = cs.ConvertY(points[i][1]);
-                    drawer.DrawPoint(x, y, s);
+                    PointF p = cs.Convert(points[i]);
+                    drawer.DrawPoint(p.X, p.Y, s);
                 }
             }
 
@@ -1011,18 +1396,19 @@ namespace GraphicalDebugging
 
                 if (points.Count == 1)
                 {
-                    float x = cs.ConvertX(points[0][0]);
-                    float y = cs.ConvertY(points[0][1]);
-                    drawer.DrawLine(x, y - 0.5f, x, y + 0.5f);
+                    PointF p = cs.Convert(points[0]);
+                    drawer.DrawLine(p.X, p.Y - 0.5f, p.X, p.Y + 0.5f);
                 }
                 else if (points.Count > 1)
                 {
-                    float xp = cs.ConvertX(points[0][0]);
-                    float yp = cs.ConvertY(points[0][1]);
+                    PointF pp = cs.Convert(points[0]);
+                    float xp = pp.X;
+                    float yp = pp.Y;
                     for (int i = 1; i < points.Count; ++i)
                     {
-                        float x = cs.ConvertX(points[i][0]);
-                        float y = cs.ConvertY(points[i][1]);
+                        PointF p = cs.Convert(points[i]);
+                        float x = p.X;
+                        float y = p.Y;
                         drawer.DrawLine(xp, yp, x, y);
                         xp = x;
                         yp = y;
@@ -1266,20 +1652,42 @@ namespace GraphicalDebugging
             if (settings.color == Color.Empty)
                 settings.color = DefaultColor(drawable, colors);
 
-            Geometry.Box aabb = drawable.Aabb(traits, true);
-            if (aabb.IsValid())
+            Projection3D previousProjection = Projection3D.Current;
+            Projection3D projection = settings != null ? settings.Projection : null;
+
+            bool anyZ = false;
+            double minX = double.MaxValue, minY = double.MaxValue;
+            double maxX = double.MinValue, maxY = double.MinValue;
+            if (projection != null)
+                Measure3D(drawable, projection, ref anyZ, ref minX, ref minY, ref maxX, ref maxY);
+
+            bool is3D = anyZ && projection != null;
+            Projection3D.Current = is3D ? projection : null;
+
+            try
             {
-                Geometry.Unit unit = (traits != null) ? traits.Unit : Geometry.Unit.None;
-                bool fill = (traits == null);
-                if (drawable.DrawAxes())
-                    Drawer.DrawAxes(graphics, aabb, unit, colors, fill);
-                // TODO: This is ugly, it should probably be changed
-                if (drawable is DrawablesContainer)
-                    (drawable as DrawablesContainer).Draw(aabb, graphics, settings, traits, colors);
-                else
-                    drawable.Draw(aabb, graphics, settings, traits);
+                Geometry.Box aabb = drawable.Aabb(traits, true);
+                if (is3D && minX <= maxX && minY <= maxY)
+                    aabb = new Geometry.Box(new Geometry.Point(minX, minY), new Geometry.Point(maxX, maxY));
+
+                if (aabb.IsValid())
+                {
+                    Geometry.Unit unit = (traits != null) ? traits.Unit : Geometry.Unit.None;
+                    bool fill = (traits == null);
+                    if (drawable.DrawAxes())
+                        Drawer.DrawAxes(graphics, aabb, unit, colors, fill);
+                    // TODO: This is ugly, it should probably be changed
+                    if (drawable is DrawablesContainer)
+                        (drawable as DrawablesContainer).Draw(aabb, graphics, settings, traits, colors);
+                    else
+                        drawable.Draw(aabb, graphics, settings, traits);
+                }
+                return true;
             }
-            return true;
+            finally
+            {
+                Projection3D.Current = previousProjection;
+            }
         }
 
         // For GeometryWatch and PlotWatch
@@ -1290,6 +1698,16 @@ namespace GraphicalDebugging
             if (drawables.Length != traits.Length || drawables.Length != settings.Length)
                 throw new ArgumentOutOfRangeException("drawables.Length, traits.Length, settings.Length");
 
+            Projection3D projection = null;
+            for (int i = 0; i < settings.Length; ++i)
+            {
+                if (settings[i] != null && settings[i].Projection != null)
+                {
+                    projection = settings[i].Projection;
+                    break;
+                }
+            }
+
             Geometry.Box box = Geometry.InversedBox();
 
             int drawnCount = 0;
@@ -1299,6 +1717,10 @@ namespace GraphicalDebugging
             HashSet<int> dimensions = new HashSet<int>();
             HashSet<Geometry.CoordinateSystem> csystems = new HashSet<Geometry.CoordinateSystem>();
             HashSet<Geometry.Unit> units = new HashSet<Geometry.Unit>();
+
+            bool anyZ = false;
+            double projMinX = double.MaxValue, projMinY = double.MaxValue;
+            double projMaxX = double.MinValue, projMaxY = double.MinValue;
 
             for (int i = 0; i < count; ++i)
             {
@@ -1319,78 +1741,104 @@ namespace GraphicalDebugging
 
                     ++drawnCount;
                     drawnFlags[i] = aabb.IsValid();
+
+                    if (projection != null)
+                        Measure3D(drawables[i], projection, ref anyZ,
+                                  ref projMinX, ref projMinY, ref projMaxX, ref projMaxY);
                 }
             }
 
-            if (drawnCount > 0)
+            bool is3D = anyZ && projection != null;
+            Projection3D previousProjection = Projection3D.Current;
+            Projection3D.Current = is3D ? projection : null;
+
+            try
             {
-                if (csystems.Count > 1)
+                if (drawnCount > 0)
                 {
-                    throw new Exception("Multiple coordinate systems detected.");
-                }
-                if (csystems.Count > 0 && csystems.First() == Geometry.CoordinateSystem.SphericalPolar)
-                {
-                    throw new Exception("This coordinate system is not yet supported.");
-                }
-                if (units.Count > 1)
-                {
-                    throw new Exception("Multiple units detected.");
-                }
-
-                Geometry.Traits commonTraits = (dimensions.Count > 0 && csystems.Count > 0 && units.Count > 0)
-                                                ? new Geometry.Traits(dimensions.Max(), csystems.First(), units.First())
-                                                : null;
-
-                bool fill = (commonTraits == null);
-
-                // Fragment of the box
-                if (box.IsValid() && zoomBox.IsZoomed())
-                {
-                    // window coordinates of the box
-                    LocalCS cs = new LocalCS(box, graphics, fill);
-                    box = cs.BoxFromZoomBox(zoomBox);
-
-                    // TODO: With current approach changing the original box (resize, enlarge, etc.)
-                    // may produce wierd results because zoomBox is relative to the original box.
-                }
-
-                // Axes
-                if (box.IsValid())
-                {
-                    Geometry.Unit unit = commonTraits != null ? commonTraits.Unit : Geometry.Unit.None;
-                    Drawer.DrawAxes(graphics, box, unit, colors, fill);
-                }
-                    
-                // Drawables
-                for (int i = 0; i < count; ++i)
-                {
-                    if (drawables[i] != null && drawnFlags[i] == true)
+                    if (csystems.Count > 1)
                     {
-                        drawables[i].Draw(box, graphics, settings[i], commonTraits);
+                        throw new Exception("Multiple coordinate systems detected.");
                     }
+                    if (csystems.Count > 0 && csystems.First() == Geometry.CoordinateSystem.SphericalPolar)
+                    {
+                        throw new Exception("This coordinate system is not yet supported.");
+                    }
+                    if (units.Count > 1)
+                    {
+                        throw new Exception("Multiple units detected.");
+                    }
+
+                    Geometry.Traits commonTraits = (dimensions.Count > 0 && csystems.Count > 0 && units.Count > 0)
+                                                    ? new Geometry.Traits(dimensions.Max(), csystems.First(), units.First())
+                                                    : null;
+
+                    if (is3D && commonTraits != null)
+                        commonTraits = new Geometry.Traits(3, commonTraits.CoordinateSystem, commonTraits.Unit);
+
+                    // Fit the whole projected scene, including the Z extent.
+                    if (is3D && projMinX <= projMaxX && projMinY <= projMaxY)
+                        box = new Geometry.Box(new Geometry.Point(projMinX, projMinY),
+                                               new Geometry.Point(projMaxX, projMaxY));
+
+                    bool fill = (commonTraits == null);
+
+                    // Fragment of the box
+                    if (box.IsValid() && zoomBox.IsZoomed())
+                    {
+                        // window coordinates of the box
+                        LocalCS cs = new LocalCS(box, graphics, fill);
+                        box = cs.BoxFromZoomBox(zoomBox);
+
+                        // TODO: With current approach changing the original box (resize, enlarge, etc.)
+                        // may produce wierd results because zoomBox is relative to the original box.
+                    }
+
+                    // Axes
+                    if (box.IsValid())
+                    {
+                        Geometry.Unit unit = commonTraits != null ? commonTraits.Unit : Geometry.Unit.None;
+                        Drawer.DrawAxes(graphics, box, unit, colors, fill);
+                    }
+
+                    // Drawables, far to near
+                    int[] order = new int[count];
+                    SortByDepth(drawables, order, count);
+                    for (int oi = 0; oi < count; ++oi)
+                    {
+                        int i = order[oi];
+                        if (drawables[i] != null && drawnFlags[i] == true)
+                        {
+                            drawables[i].Draw(box, graphics, settings[i], commonTraits);
+                        }
+                    }
+
+                    // Scales
+                    if (box.IsValid())
+                    {
+                        Drawer.DrawScales(graphics, box, colors, fill);
+                    }
+
+                    // CS info
+                    if (commonTraits != null)
+                    {
+                        SolidBrush brush = new SolidBrush(colors.TextColor);
+                        Font font = new Font(new FontFamily(System.Drawing.Text.GenericFontFamilies.SansSerif), 10);
+                        string str = Geometry.Name(csystems.First());
+                        if (units.First() != Geometry.Unit.None)
+                            str += '[' + Geometry.Name(units.First()) + ']';
+                        graphics.DrawString(str, font, brush, 0, 0);
+                    }
+
+                    return box;
                 }
 
-                // Scales
-                if (box.IsValid())
-                {
-                    Drawer.DrawScales(graphics, box, colors, fill);
-                }
-
-                // CS info
-                if (commonTraits != null)
-                {
-                    SolidBrush brush = new SolidBrush(colors.TextColor);
-                    Font font = new Font(new FontFamily(System.Drawing.Text.GenericFontFamilies.SansSerif), 10);
-                    string str = Geometry.Name(csystems.First());
-                    if (units.First() != Geometry.Unit.None)
-                        str += '[' + Geometry.Name(units.First()) + ']';
-                    graphics.DrawString(str, font, brush, 0, 0);
-                }
-
-                return box;
+                return null;
             }
-
-            return null;
+            finally
+            {
+                Projection3D.Current = previousProjection;
+            }
         }
 
         // For GeometryWatch

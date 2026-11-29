@@ -1,4 +1,4 @@
-﻿//------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 // <copyright file="Util.cs">
 //     Copyright (c) Adam Wulkiewicz.
 // </copyright>
@@ -474,6 +474,10 @@ namespace GraphicalDebugging
             {
                 updatePredicate(index);
             }
+            else if (propertyName == "Depth")
+            {
+                updatePredicate(index);
+            }
         }
 
         public static void DataGridItemPropertyChanged<Item>(System.Windows.Controls.DataGrid dataGrid,
@@ -702,6 +706,23 @@ namespace GraphicalDebugging
         public static IntPtr SetWindowOwner(IntPtr windowHandle, IntPtr ownerHandle)
         {
             return SetWindowLongPtr(windowHandle, GWL_HWNDPARENT, ownerHandle);
+        }
+
+        // Returns the path of a file deployed next to the extension assembly,
+        // or an empty string if the file doesn't exist. Used for files bundled
+        // into the VSIX (e.g. the default user types XML).
+        public static string GetBundledFilePath(string fileName)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+                if (string.IsNullOrEmpty(dir))
+                    return "";
+                string path = Path.Combine(dir, fileName);
+                return File.Exists(path) ? path : "";
+            }
+            catch (Exception) { }
+            return "";
         }
     }
 }

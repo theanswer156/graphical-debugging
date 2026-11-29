@@ -39,6 +39,40 @@
   
     By default the CoordinateSystem is Cartesian and Unit is None. The default
     Unit for Spherical and Geographic coordinate systems is Degree.
+
+  Optional Scale attribute of Point, Box (Coordinates/CoordinatesDimensions),
+  Segment, Ray and Line:
+    - Scale: multiplier applied by the plugin to coordinates read directly
+      from the debugged process, e.g. integer coordinates stored in 1e-6 mm
+      units are displayed in mm with Scale="1e-6". The XML expressions are
+      not modified, so the fast memory path keeps working. Point-based
+      geometries (Linestring, Ring, Polygon, Multi...) inherit the scale of
+      their Point definition.
+
+  Optional Z / Depths for 2.5D and 3D:
+    - <Z> inside <Point><Coordinates>: true 3D point coordinate. It is a point
+      coordinate, so Scale applies to it.
+    - <Z> child of Point/Linestring/Ring/Polygon/Multi...: constant Z for the
+      whole geometry, expressed in display units (not scaled).
+    - <Depths> child of MultiPoint/MultiLinestring/MultiPolygon/MultiGeometry:
+      <Depths><Container><Name>zs</Name></Container></Depths> reads zs[i] for
+      element i. Missing element (or no Depths at all) means Z = 0.
+    - <NestedGeometry> for containers nested up to 3 levels:
+      <Containers> lists containers from outer to inner, each relative to the
+      previous element. <Depths> lists 0-3 depth containers in the same order.
+      A shorter depth chain broadcasts the last value to deeper elements; a
+      longer chain cannot be indexed and gives Z = 0. Example for
+      vector<vector<MyPolygon>> with a 1D zs:
+        <NestedGeometry Type="std::vector&lt;std::vector&lt;MyPolygon&gt; &gt;">
+          <Containers>
+            <Container><Name>(*this)</Name></Container>
+            <Container><Name>(*this)</Name></Container>
+          </Containers>
+          <Depths><Container><Name>zs</Name></Container></Depths>
+        </NestedGeometry>
+    When any loaded point has a Z coordinate the watches switch to an
+    orthographic 2.5D view. Middle-drag rotates, Shift+left-drag pans,
+    mouse wheel zooms, Reset View resets the camera.
   -->
 
   <!--
