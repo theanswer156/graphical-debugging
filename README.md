@@ -30,6 +30,8 @@ Visual Studio 2013, 2015, 2017 and 2019 - [version 0.34](https://github.com/awul
 
 Visual Studio 2022 - [version 0.50 and newer](https://github.com/awulkiew/graphical-debugging/releases)
 
+Visual Studio 2026 - version 0.60 and newer (the VSIX manifest uses a lower bound of 17.0; Visual Studio 2026 evaluates only the lower bound)
+
 #### Instructions
 
 1. place a breakpoint somewhere in the code
@@ -193,6 +195,8 @@ They can be defined in XML file similar to *.natvis file. Path to this file can 
 ```
 
 `Point`, `Box` defined with `Coordinates`/`CoordinatesDimensions`, `Segment`, `Ray` and `Line` accept an optional `Scale` attribute, e.g. `Scale="1e-6"`. The extension multiplies the coordinates it reads by this factor, which is useful for integer coordinates stored in scaled units (e.g. 1 nm), so no data has to be converted in the debugged program and the XML expressions do not have to contain arithmetic. Geometries made of points inherit the `Scale` of their `Point` definition.
+
+The VSIX also bundles `orcaslicer.xml` as the default C++ user types file. Leave the C++ user types path empty (the default) to use it; select a file in the options to override it. This makes the extension usable with OrcaSlicer without having to locate the XML separately.
 
 Current limitations:
 
